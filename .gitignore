@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+*.db
+uploads/*
+static_uploads/*
+.venv/
+dataset/
+archive/
+eval_out/
+Satellite_Investigation_Package/
+*.zip
+.vscode/

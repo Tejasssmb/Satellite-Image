@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Satellite Image Change Detection & Land Monitoring System</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --primary: #2563eb;
+            --primary-dark: #1d4ed8;
+            --dark-bg: #0f172a;
+            --card-bg: #1e293b;
+            --text-light: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent: #38bdf8;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--dark-bg);
+            color: var(--text-light);
+            line-height: 1.6;
+        }
+        nav {
+            position: fixed;
+            top: 0;
+            width: 100%;
+            z-index: 1000;
+            background: rgba(15, 23, 42, 0.95);
+            backdrop-filter: blur(10px);
+            padding: 1rem 2rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        nav .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        nav .logo {
+            font-size: 20px;
+            font-weight: 700;
+            color: var(--accent);
+            text-decoration: none;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        nav ul {
+            display: flex;
+            gap: 1.5rem;
+            list-style: none;
+            flex-wrap: wrap;
+        }
+        nav a {
+            color: #cbd5e1;
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 14px;
+            transition: color 0.2s;
+        }
+        nav a:hover { color: var(--accent); }
+        .hero {
+            margin-top: 70px;
+            min-height: 85vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 60px 20px;
+            background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+        }
+        .hero-content { max-width: 900px; }
+        .hero h1 {
+            font-size: 42px;
+            font-weight: 800;
+            margin-bottom: 18px;
+            background: linear-gradient(135deg, #60a5fa 0%, #a855f7 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .hero p {
+            font-size: 18px;
+            color: var(--text-muted);
+            margin-bottom: 30px;
+            max-width: 760px;
+            margin-left: auto;
+            margin-right: auto;
+        }
+        .hero-buttons {
+            display: flex;
+            gap: 16px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        .btn {
+            padding: 12px 28px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 15px;
+            transition: all 0.2s;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-primary:hover { background: var(--primary-dark); transform: translateY(-2px); }
+        .btn-secondary { background: rgba(255,255,255,0.08); color: white; border: 1px solid rgba(255,255,255,0.2); }
+        .btn-secondary:hover { background: rgba(255,255,255,0.15); transform: translateY(-2px); }
+        
+        .section { padding: 70px 20px; max-width: 1200px; margin: 0 auto; }
+        .section-title { text-align: center; font-size: 30px; margin-bottom: 40px; color: #f8fafc; }
+        
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 24px;
+        }
+        .feature-card {
+            background: var(--card-bg);
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 12px;
+            padding: 28px;
+            transition: transform 0.2s;
+        }
+        .feature-card:hover { transform: translateY(-4px); }
+        .feature-icon { font-size: 32px; margin-bottom: 16px; }
+        .feature-card h3 { font-size: 18px; margin-bottom: 10px; color: var(--accent); }
+        .feature-card p { font-size: 14px; color: var(--text-muted); line-height: 1.6; }
+        
+        .tech-stack {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            flex-wrap: wrap;
+            margin-top: 20px;
+        }
+        .tech-badge {
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.1);
+            padding: 8px 18px;
+            border-radius: 20px;
+            font-size: 14px;
+            color: #94a3b8;
+        }
+        
+        footer {
+            border-top: 1px solid rgba(255,255,255,0.08);
+            padding: 40px 20px;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <nav>
+        <div class="container">
+            <a href="/" class="logo">🛰️ GeoView | Land Monitoring</a>
+            <ul>
+                <li><a href="#features">Features</a></li>
+                <li><a href="#architecture">Architecture</a></li>
+                {% if user %}
+                <li><a href="/dashboard">Dashboard</a></li>
+                <li><a href="/auto-analyze">Auto Analyze</a></li>
+                <li><a href="/map">Change Map</a></li>
+                <li><a href="/profile">{{ user.username }}</a></li>
+                <li><a href="/logout" style="color:#f87171;">Logout</a></li>
+                {% else %}
+                <li><a href="/login">Sign In</a></li>
+                <li><a href="/register" style="color:var(--accent);">Register</a></li>
+                {% endif %}
+            </ul>
+        </div>
+    </nav>
+
+    <section class="hero">
+        <div class="hero-content">
+            <h1>Satellite Image Change Detection & Land Monitoring System</h1>
+            <p>A geospatial multi-temporal remote sensing application for analyzing Sentinel-2 satellite imagery, detecting surface changes, identifying anomaly clusters, and generating engineering reports.</p>
+            <div class="hero-buttons">
+                {% if user %}
+                <a href="/dashboard" class="btn btn-primary">📊 Open Monitoring Dashboard</a>
+                <a href="/auto-analyze" class="btn btn-secondary">🛰️ Auto Analyze Satellite Area</a>
+                {% else %}
+                <a href="/login" class="btn btn-primary">🚀 Launch Application</a>
+                <a href="/register" class="btn btn-secondary">📝 Create Account</a>
+                {% endif %}
+            </div>
+        </div>
+    </section>
+
+    <section class="section" id="features">
+        <h2 class="section-title">Core System Capabilities</h2>
+        <div class="features-grid">
+            <div class="feature-card">
+                <div class="feature-icon">🛰️</div>
+                <h3>Sentinel-2 Satellite Acquisition</h3>
+                <p>Retrieves high-resolution 10-meter optical satellite imagery across multi-temporal acquisition windows with automated Scene Classification Layer (SCL) cloud screening.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">🔍</div>
+                <h3>OpenCV Change Detection</h3>
+                <p>Applies co-registration, Gaussian noise filtering, absolute difference analysis, and morphological opening to detect surface pixel differences with high statistical precision.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">🗺️</div>
+                <h3>Georeferenced Anomaly Mapping</h3>
+                <p>Extracts connected contour regions, calculates bounding rectangles in both pixel space and geographic coordinates, and plots them dynamically on Leaflet maps.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">🌱</div>
+                <h3>Dynamic World Land-Cover</h3>
+                <p>Integrates Google Earth Engine Dynamic World V1 monthly class probabilities to monitor long-term trends in built-up, tree-cover, water bodies, and bare soil.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">📄</div>
+                <h3>Engineering Project Reports</h3>
+                <p>Generates printable, PDF-ready scientific evaluation reports containing acquisition metadata, quantitative change ratios, side-by-side evidence, and official disclaimers.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon">🛡️</div>
+                <h3>Legal Decoupling & Governance</h3>
+                <p>Strictly distinguishes observed optical reflectance differences from confirmed causes or illegal activity, maintaining scientific integrity for audit compliance.</p>
+            </div>
+        </div>
+    </section>
+
+    <section class="section" id="architecture" style="background: rgba(255,255,255,0.02); border-radius: 16px;">
+        <h2 class="section-title">Technical Architecture & Stack</h2>
+        <p style="text-align:center; max-width:800px; margin: 0 auto 30px; color:var(--text-muted);">
+            Engineered with a Python Flask REST backend, SQLite relational persistence, Rasterio geospatial raster processing, OpenCV computer vision pipeline, and Leaflet.js interactive mapping.
+        </p>
+        <div class="tech-stack">
+            <span class="tech-badge">Python 3.12</span>
+            <span class="tech-badge">Flask 3.1</span>
+            <span class="tech-badge">OpenCV 4.13</span>
+            <span class="tech-badge">Rasterio</span>
+            <span class="tech-badge">NumPy</span>
+            <span class="tech-badge">Sentinel-2 L2A</span>
+            <span class="tech-badge">Google Earth Engine</span>
+            <span class="tech-badge">SQLite3</span>
+            <span class="tech-badge">Leaflet.js</span>
+            <span class="tech-badge">Chart.js</span>
+        </div>
+    </section>
+
+    <footer>
+        <p>&copy; 2026 Satellite Image Change Detection and Land Monitoring System &bull; Final Year Engineering Project</p>
+        <p style="margin-top:6px; font-size:12px; color:#64748b;">Built with Python, Flask, OpenCV, Sentinel-2, Rasterio, and Leaflet.</p>
+    </footer>
+</body>
+</html>

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Citizen Verification Reports - GeoView</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f1f5f9; color: #1e293b; line-height: 1.5; }
+        
+        .navbar {
+            background: #0f172a;
+            color: white;
+            padding: 14px 28px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .navbar .brand { font-size: 20px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .nav-links a { color: #cbd5e1; text-decoration: none; font-size: 13.5px; font-weight: 500; padding: 6px 12px; border-radius: 6px; }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        .nav-links a.logout { color: #f87171; }
+        
+        .container { max-width: 1200px; margin: 32px auto; padding: 0 20px; }
+        
+        .header-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 24px;
+            flex-wrap: wrap;
+            gap: 16px;
+        }
+        .header-bar h1 { font-size: 24px; color: #0f172a; }
+        .btn-new {
+            background: #2563eb;
+            color: white;
+            padding: 10px 18px;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 600;
+            text-decoration: none;
+        }
+        .btn-new:hover { background: #1d4ed8; }
+        
+        .card { background: white; border-radius: 12px; padding: 24px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+        thead { background: #f8fafc; border-bottom: 2px solid #e2e8f0; }
+        th { padding: 12px 14px; text-align: left; color: #475569; font-weight: 600; font-size: 12px; text-transform: uppercase; }
+        td { padding: 14px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+        tr:hover { background: #f8fafc; }
+        
+        .thumb-grid { display: flex; gap: 8px; margin-top: 6px; }
+        .thumb-img { width: 60px; height: 60px; object-fit: cover; border-radius: 4px; border: 1px solid #cbd5e1; cursor: pointer; }
+        
+        .status-badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+        .status-pending { background: #fef3c7; color: #b45309; }
+        .status-verified { background: #dcfce7; color: #15803d; }
+        .status-scheduled { background: #e0f2fe; color: #0369a1; }
+        
+        .status-form { display: flex; gap: 6px; margin-top: 6px; }
+        .status-select { font-size: 11.5px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; }
+        .btn-update { font-size: 11.5px; padding: 3px 8px; background: #0f172a; color: white; border: none; border-radius: 4px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/auto-analyze">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map">Change Map</a>
+            <a href="/visualization">Swipe Explorer</a>
+            <a href="/reports" class="active">Reports</a>
+            <a href="/landowners">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" class="logout">Logout</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="header-bar">
+            <div>
+                <h1>📋 Citizen Verification Reports Registry</h1>
+                <p style="color:#64748b; font-size:14px; margin-top:4px;">Community and field-reported land surface alterations, potential encroachments, and inspections.</p>
+            </div>
+            <a href="/report" class="btn-new">➕ Submit New Field Report</a>
+        </div>
+
+        <div class="card">
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Reporter</th>
+                        <th>Associated Landowner</th>
+                        <th>Description of Observed Change</th>
+                        <th>Coordinates</th>
+                        <th>Evidence Photos</th>
+                        <th>Logged Date</th>
+                        <th>Inspection Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in reports %}
+                    <tr>
+                        <td><strong>#{{ r.id }}</strong></td>
+                        <td>{{ r.user_name }}</td>
+                        <td>{{ r.landowner_name or r.land_owner or 'Unassigned' }}</td>
+                        <td style="max-width:280px;">{{ r.description }}</td>
+                        <td>
+                            {% if r.latitude and r.longitude %}
+                            <a href="https://www.openstreetmap.org/?mlat={{ r.latitude }}&mlon={{ r.longitude }}#map=16/{{ r.latitude }}/{{ r.longitude }}" target="_blank" style="color:#2563eb; text-decoration:none; font-weight:600;">
+                                {{ "%.4f"|format(r.latitude) }}, {{ "%.4f"|format(r.longitude) }} &nearr;
+                            </a>
+                            {% else %}
+                            <span style="color:#94a3b8;">N/A</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="thumb-grid">
+                                {% if r.before_image %}
+                                <a href="/static_uploads/{{ r.before_image }}" target="_blank"><img src="/static_uploads/{{ r.before_image }}" class="thumb-img" title="Before Evidence"></a>
+                                {% endif %}
+                                {% if r.after_image %}
+                                <a href="/static_uploads/{{ r.after_image }}" target="_blank"><img src="/static_uploads/{{ r.after_image }}" class="thumb-img" title="After Evidence"></a>
+                                {% endif %}
+                                {% if not r.before_image and not r.after_image %}
+                                <span style="color:#94a3b8; font-size:12px;">No photo</span>
+                                {% endif %}
+                            </div>
+                        </td>
+                        <td style="color:#64748b; font-size:12px;">{{ r.timestamp }}</td>
+                        <td>
+                            <span class="status-badge {% if 'Verified' in (r.status or '') %}status-verified{% elif 'Scheduled' in (r.status or '') %}status-scheduled{% else %}status-pending{% endif %}">
+                                {{ r.status or 'Pending Verification' }}
+                            </span>
+                            <form action="/report/{{ r.id }}/status" method="POST" class="status-form">
+                                <select name="status" class="status-select">
+                                    <option value="Pending Verification" {% if r.status == 'Pending Verification' %}selected{% endif %}>Pending</option>
+                                    <option value="Field Inspection Scheduled" {% if r.status == 'Field Inspection Scheduled' %}selected{% endif %}>Inspection Scheduled</option>
+                                    <option value="Verified Change" {% if r.status == 'Verified Change' %}selected{% endif %}>Verified Change</option>
+                                    <option value="Resolved / Closed" {% if r.status == 'Resolved / Closed' %}selected{% endif %}>Resolved / Closed</option>
+                                </select>
+                                <button type="submit" class="btn-update">Save</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="8" style="text-align:center; padding:40px; color:#64748b;">
+                            No citizen reports filed yet. Click "Submit New Field Report" to file an observation.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Change Map &amp; Anomaly Overlay - GeoView</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body, html { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        
+        .navbar {
+            background: #0f172a;
+            color: white;
+            padding: 12px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            height: 60px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .navbar .brand { font-size: 19px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 10px; }
+        .nav-links a { color: #cbd5e1; text-decoration: none; font-size: 13px; font-weight: 500; padding: 6px 10px; border-radius: 6px; }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        
+        .main-layout { display: flex; height: calc(100% - 60px); position: relative; }
+        
+        .sidebar {
+            width: 320px;
+            background: white;
+            border-right: 1px solid #e2e8f0;
+            padding: 20px;
+            overflow-y: auto;
+            z-index: 10;
+            box-shadow: 2px 0 8px rgba(0,0,0,0.05);
+        }
+        .sidebar h2 { font-size: 18px; color: #0f172a; margin-bottom: 12px; }
+        .form-group { margin-bottom: 16px; }
+        .form-group label { display: block; font-size: 12.5px; font-weight: 600; color: #64748b; margin-bottom: 6px; text-transform: uppercase; }
+        select {
+            width: 100%;
+            padding: 9px 12px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 13.5px;
+            outline: none;
+        }
+        
+        .info-card {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 14px;
+            margin-top: 14px;
+            font-size: 13px;
+            line-height: 1.6;
+        }
+        .info-card strong { color: #0f172a; }
+        
+        #map { flex: 1; height: 100%; }
+        
+        .btn-link {
+            display: inline-block;
+            margin-top: 12px;
+            background: #2563eb;
+            color: white;
+            padding: 8px 14px;
+            border-radius: 6px;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            text-align: center;
+            width: 100%;
+        }
+        .btn-link:hover { background: #1d4ed8; }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/auto-analyze">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map" class="active">Change Map</a>
+            <a href="/visualization">Swipe Explorer</a>
+            <a href="/reports">Reports</a>
+            <a href="/landowners">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" style="color:#f87171;">Logout</a>
+        </div>
+    </nav>
+
+    <div class="main-layout">
+        <div class="sidebar">
+            <h2>🗺️ Anomaly Map Explorer</h2>
+            <div class="form-group">
+                <label>Select Analysis to Display</label>
+                <select id="analysisSelect" onchange="loadSelectedAnalysis(this.value)">
+                    {% for a in analyses %}
+                    <option value="{{ a.id }}" 
+                            data-lat="{{ a.latitude or '' }}" 
+                            data-lon="{{ a.longitude or '' }}"
+                            data-area="{{ a.area_name or 'Analysis #' ~ a.id }}"
+                            data-pixels="{{ a.change_value }}"
+                            data-alert="{{ a.alert }}"
+                            data-after="{{ a.after_filename }}"
+                            data-boxes='{{ a.boxes_json or "[]" }}'>
+                        #{{ a.id }} - {{ a.area_name or 'Scene' }} ({{ a.change_value }} px)
+                    </option>
+                    {% else %}
+                    <option value="">No completed analyses found</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="info-card" id="infoCard">
+                <div>Target Area: <strong id="cardArea">-</strong></div>
+                <div>Coordinates: <span id="cardCoords">-</span></div>
+                <div>Changed Pixels: <strong id="cardPixels" style="color:#2563eb;">-</strong></div>
+                <div>Classification: <span id="cardAlert" style="font-weight:600;">-</span></div>
+                <div>Anomaly Regions: <strong id="cardRegions">-</strong></div>
+            </div>
+
+            <a id="btnReport" href="#" target="_blank" class="btn-link">📄 Open Engineering Report</a>
+            <a id="btnDetail" href="#" class="btn-link" style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; margin-top:8px;">🔍 View Inspection Detail</a>
+        </div>
+
+        <div id="map"></div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script>
+        const map = L.map('map').setView([19.0760, 72.8777], 6);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors',
+            maxZoom: 19
+        }).addTo(map);
+
+        let currentLayers = [];
+
+        function clearLayers() {
+            currentLayers.forEach(l => map.removeLayer(l));
+            currentLayers = [];
+        }
+
+        // Support URL parameters: ?id=12 or ?data={...}
+        function initFromParams() {
+            const params = new URLSearchParams(window.location.search);
+            const idParam = params.get('id');
+            const dataParam = params.get('data');
+
+            if (idParam) {
+                const select = document.getElementById('analysisSelect');
+                select.value = idParam;
+                loadSelectedAnalysis(idParam);
+                return true;
+            } else if (dataParam) {
+                try {
+                    const data = JSON.parse(decodeURIComponent(dataParam));
+                    renderDirectData(data);
+                    return true;
+                } catch (e) {
+                    console.error('Invalid query data:', e);
+                }
+            }
+            return false;
+        }
+
+        function loadSelectedAnalysis(id) {
+            clearLayers();
+            const select = document.getElementById('analysisSelect');
+            const opt = select.selectedOptions[0];
+            if (!opt || !opt.dataset.lat) return;
+
+            const lat = parseFloat(opt.dataset.lat);
+            const lon = parseFloat(opt.dataset.lon);
+            const area = opt.dataset.area;
+            const pixels = opt.dataset.pixels;
+            const alert = opt.dataset.alert;
+            const afterFile = opt.dataset.after;
+            const boxes = JSON.parse(opt.dataset.boxes || '[]');
+
+            document.getElementById('cardArea').textContent = area;
+            document.getElementById('cardCoords').textContent = (lat && lon) ? `${lat.toFixed(4)}, ${lon.toFixed(4)}` : 'N/A';
+            document.getElementById('cardPixels').textContent = Number(pixels).toLocaleString() + ' px';
+            document.getElementById('cardAlert').textContent = alert;
+            document.getElementById('cardRegions').textContent = `${boxes.length} clusters`;
+            document.getElementById('btnReport').href = `/analysis/${id}/report`;
+            document.getElementById('btnDetail').href = `/analysis/${id}`;
+
+            if (lat && lon) {
+                const marker = L.marker([lat, lon]).addTo(map).bindPopup(`<strong>${area}</strong><br>Observed Change: ${Number(pixels).toLocaleString()} px`).openPopup();
+                currentLayers.push(marker);
+
+                const size = 0.01;
+                const bounds = [[lat - size, lon - size], [lat + size, lon + size]];
+                const rect = L.rectangle(bounds, { color: '#2563eb', weight: 2, fillOpacity: 0.1 }).addTo(map);
+                currentLayers.push(rect);
+                map.fitBounds(bounds);
+
+                // Add satellite overlay if available
+                if (afterFile) {
+                    const imgOverlay = L.imageOverlay(`/static_uploads/${afterFile}`, bounds, { opacity: 0.75 }).addTo(map);
+                    currentLayers.push(imgOverlay);
+                }
+
+                // Render anomaly boxes
+                boxes.forEach((b, idx) => {
+                    if (b.tl_lat && b.br_lat && b.tl_lon && b.br_lon) {
+                        const bRect = L.rectangle([[b.br_lat, b.tl_lon], [b.tl_lat, b.br_lon]], {
+                            color: '#ef4444',
+                            weight: 2,
+                            fillOpacity: 0.35
+                        }).addTo(map).bindPopup(`<strong>Cluster #${idx+1}</strong><br>Pixel Area: ${b.area_pixels || b.area} px`);
+                        currentLayers.push(bRect);
+                    }
+                });
+            }
+        }
+
+        function renderDirectData(data) {
+            clearLayers();
+            const bounds = [[data.br_lat, data.tl_lon], [data.tl_lat, data.br_lon]];
+            map.fitBounds(bounds);
+
+            if (data.after_url) {
+                const overlay = L.imageOverlay(data.after_url, bounds, { opacity: 0.8 }).addTo(map);
+                currentLayers.push(overlay);
+            }
+
+            if (data.boxes && data.boxes.length) {
+                const px = data.width;
+                const py = data.height;
+                const lonPerPx = (data.br_lon - data.tl_lon) / px;
+                const latPerPy = (data.tl_lat - data.br_lat) / py;
+
+                data.boxes.forEach((b, idx) => {
+                    const x = b[0] || b.x, y = b[1] || b.y, w = b[2] || b.w, h = b[3] || b.h;
+                    const lat1 = data.tl_lat - y * latPerPy;
+                    const lon1 = data.tl_lon + x * lonPerPx;
+                    const lat2 = data.tl_lat - (y + h) * latPerPy;
+                    const lon2 = data.tl_lon + (x + w) * lonPerPx;
+
+                    const r = L.rectangle([[lat2, lon1], [lat1, lon2]], {
+                        color: '#ef4444',
+                        weight: 2,
+                        fillOpacity: 0.35
+                    }).addTo(map).bindPopup(`<strong>Anomaly Region #${idx+1}</strong>`);
+                    currentLayers.push(r);
+                });
+            }
+        }
+
+        if (!initFromParams()) {
+            const select = document.getElementById('analysisSelect');
+            if (select.value) loadSelectedAnalysis(select.value);
+        }
+    </script>
+</body>
+</html>

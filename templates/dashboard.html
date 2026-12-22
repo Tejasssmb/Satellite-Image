@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monitoring Dashboard - GeoView Land Monitoring</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #f1f5f9;
+            min-height: 100vh;
+            color: #1e293b;
+        }
+        
+        .navbar {
+            background: #0f172a;
+            color: white;
+            padding: 14px 28px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .navbar .brand { font-size: 20px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .nav-links a {
+            color: #cbd5e1;
+            text-decoration: none;
+            font-size: 13.5px;
+            font-weight: 500;
+            padding: 6px 12px;
+            border-radius: 6px;
+            transition: all 0.2s;
+        }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        .nav-links a.logout { color: #f87171; }
+        
+        .container { max-width: 1240px; margin: 28px auto; padding: 0 20px; }
+
+        .page-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 24px;
+            flex-wrap: wrap;
+        }
+        .page-heading h1 { color: #0f172a; font-size: 26px; }
+        .page-heading p { color: #64748b; font-size: 14px; margin-top: 4px; }
+        .quick-actions { display: flex; gap: 10px; }
+        .btn-top {
+            padding: 8px 16px;
+            border-radius: 6px;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 13.5px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .btn-top-primary { background: #2563eb; color: white; }
+        .btn-top-secondary { background: white; color: #0f172a; border: 1px solid #cbd5e1; }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 18px;
+            margin-bottom: 28px;
+        }
+        .stat-card {
+            background: #fff;
+            padding: 20px;
+            border-radius: 10px;
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+        }
+        .stat-card h3 { color: #64748b; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; font-weight: 600; }
+        .stat-card .value { color: #0f172a; font-size: 28px; font-weight: 800; }
+        
+        .dashboard-panel {
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+            padding: 22px;
+            margin-bottom: 28px;
+        }
+        .dashboard-panel h2 { color: #0f172a; font-size: 18px; margin-bottom: 4px; }
+        .panel-subtitle { color: #64748b; font-size: 13px; margin-bottom: 16px; }
+        
+        .history-card {
+            background: white;
+            border-radius: 10px;
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+            padding: 22px;
+        }
+        .header-actions {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+        .header-actions h2 { color: #0f172a; font-size: 18px; }
+        
+        .table-wrapper { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+        thead { background: #f8fafc; border-bottom: 2px solid #e2e8f0; }
+        th { padding: 12px 14px; text-align: left; color: #475569; font-weight: 600; text-transform: uppercase; font-size: 11.5px; letter-spacing: 0.5px; }
+        td { padding: 12px 14px; border-bottom: 1px solid #f1f5f9; color: #334155; vertical-align: middle; }
+        tr:hover { background: #f8fafc; }
+        
+        .change-value { color: #2563eb; font-weight: 700; font-family: monospace; font-size: 14px; }
+        .alert-badge {
+            display: inline-block;
+            padding: 4px 10px;
+            background: #eff6ff;
+            color: #1d4ed8;
+            border-radius: 16px;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+        .alert-badge.high { background: #fef2f2; color: #dc2626; }
+        .alert-badge.medium { background: #fffbeb; color: #d97706; }
+        .alert-badge.legacy { background: #f1f5f9; color: #64748b; }
+        
+        .actions-cell { display: flex; gap: 6px; align-items: center; }
+        .btn-action {
+            padding: 5px 9px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            text-decoration: none;
+            border: none;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        .btn-action-view { background: #f1f5f9; color: #0f172a; }
+        .btn-action-view:hover { background: #e2e8f0; }
+        .btn-action-map { background: #eff6ff; color: #2563eb; }
+        .btn-action-map:hover { background: #dbeafe; }
+        .btn-action-report { background: #f0fdf4; color: #16a34a; }
+        .btn-action-report:hover { background: #dcfce7; }
+        .btn-action-del { background: #fff1f2; color: #e11d48; }
+        .btn-action-del:hover { background: #ffe4e6; }
+        
+        .empty-state { text-align: center; padding: 50px 20px; color: #64748b; }
+        .refresh-btn {
+            background: white;
+            border: 1px solid #cbd5e1;
+            padding: 7px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 13px;
+            color: #334155;
+        }
+        .refresh-btn:hover { background: #f8fafc; }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard" class="active">Dashboard</a>
+            <a href="/auto-analyze">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map">Change Map</a>
+            <a href="/visualization">Swipe Explorer</a>
+            <a href="/reports">Reports</a>
+            <a href="/landowners">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" class="logout">Logout</a>
+        </div>
+    </nav>
+    
+    <div class="container">
+        <div class="page-heading">
+            <div>
+                <h1>Satellite Monitoring Dashboard</h1>
+                <p>Quantitative image differences, georeferenced anomaly regions, and multi-temporal records.</p>
+            </div>
+            <div class="quick-actions">
+                <a href="/auto-analyze" class="btn-top btn-top-primary">🛰️ New Auto Analysis</a>
+                <a href="/upload" class="btn-top btn-top-secondary">📤 Manual Upload</a>
+                <a href="/map" class="btn-top btn-top-secondary">🗺️ Open Map</a>
+            </div>
+        </div>
+
+        <!-- Stats Grid -->
+        <div class="stats-grid" id="statsGrid">
+            <div class="stat-card"><h3>Completed Analyses</h3><div class="value" id="statTotal">-</div></div>
+            <div class="stat-card"><h3>Significant Changes</h3><div class="value" id="statAlerts" style="color:#d97706;">-</div></div>
+            <div class="stat-card"><h3>Average Changed Pixels</h3><div class="value" id="statAvg">-</div></div>
+            <div class="stat-card"><h3>Peak Observed Change</h3><div class="value" id="statMax">-</div></div>
+        </div>
+
+        <!-- Chart Container -->
+        <div id="chartContainer" class="dashboard-panel">
+            <h2>Observed Change Timeline</h2>
+            <p class="panel-subtitle">Temporal progression of detected changed pixels across monitoring runs.</p>
+            <canvas id="changeChart" height="70"></canvas>
+        </div>
+        
+        <!-- History Table -->
+        <div class="history-card">
+            <div class="header-actions">
+                <h2>Analysis History &amp; Records</h2>
+                <button class="refresh-btn" onclick="loadData()">🔄 Refresh Table</button>
+            </div>
+            <div id="historyContainer">
+                <p style="padding:20px; color:#64748b;">Loading analysis history...</p>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        let chartInstance = null;
+        function escapeHtml(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+        }
+
+        async function loadData() {
+            await loadStats();
+            await loadHistory();
+            await loadChart();
+        }
+
+        async function loadStats() {
+            try {
+                const res = await fetch('/api/stats');
+                const stats = await res.json();
+                document.getElementById('statTotal').textContent = stats.total_analyses;
+                document.getElementById('statAlerts').textContent = stats.potential_alerts;
+                document.getElementById('statAvg').textContent = Number(stats.average_change).toLocaleString();
+                document.getElementById('statMax').textContent = Number(stats.max_change).toLocaleString();
+            } catch (e) {
+                console.error('Stats error:', e);
+            }
+        }
+
+        async function loadChart() {
+            try {
+                const res = await fetch('/api/analysis');
+                const analyses = await res.json();
+                if (!analyses || !analyses.length) return;
+                
+                analyses.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+                const labels = analyses.map(a => new Date(a.timestamp).toLocaleDateString());
+                const data = analyses.map(a => a.change_value);
+
+                const ctx = document.getElementById('changeChart').getContext('2d');
+                if (chartInstance) chartInstance.destroy();
+                chartInstance = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: labels,
+                        datasets: [{
+                            label: 'Changed Pixels',
+                            data: data,
+                            borderColor: '#2563eb',
+                            backgroundColor: 'rgba(37, 99, 235, 0.1)',
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 4,
+                            pointBackgroundColor: '#1e3a8a'
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: { grid: { display: false }, ticks: { color: '#64748b' } },
+                            y: { beginAtZero: true, grid: { color: '#e2e8f0' }, ticks: { color: '#64748b' } }
+                        }
+                    }
+                });
+            } catch (e) {
+                console.error('Chart error:', e);
+            }
+        }
+
+        async function loadHistory() {
+            try {
+                const res = await fetch('/api/analysis');
+                const analyses = await res.json();
+                if (!analyses.length) {
+                    document.getElementById('historyContainer').innerHTML = `
+                        <div class="empty-state">
+                            <h3>No satellite analyses recorded yet</h3>
+                            <p style="margin-top:6px;">Start by running an automated satellite search or uploading before/after scenes.</p>
+                            <a href="/upload" style="display:inline-block; margin-top:16px; color:#2563eb; font-weight:600;">Go to Upload &rarr;</a>
+                        </div>
+                    `;
+                    return;
+                }
+
+                let html = `
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Target Area</th>
+                                    <th>Scene Dates</th>
+                                    <th>Changed Pixels</th>
+                                    <th>Classification</th>
+                                    <th>Analysis Date</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${analyses.map(a => {
+                                    const isHigh = a.change_value > 5000;
+                                    const isMed = a.change_value > 1000;
+                                    const badgeClass = isHigh ? 'high' : (isMed ? 'medium' : '');
+                                    const areaStr = a.area_name || (a.latitude ? `${Number(a.latitude).toFixed(4)}, ${Number(a.longitude).toFixed(4)}` : 'Manual Upload');
+                                    const datesStr = (a.before_scene_date && a.after_scene_date) ? `${a.before_scene_date} &rarr; ${a.after_scene_date}` : (a.from_date || 'N/A');
+                                    return `
+                                        <tr>
+                                            <td><strong>#${a.id}</strong></td>
+                                            <td><strong>${escapeHtml(areaStr)}</strong></td>
+                                            <td>${datesStr}</td>
+                                            <td class="change-value">${Number(a.change_value).toLocaleString()} px</td>
+                                            <td><span class="alert-badge ${badgeClass}">${escapeHtml(a.alert || 'No Significant Change')}</span></td>
+                                            <td style="color:#64748b; font-size:12.5px;">${new Date(a.timestamp).toLocaleString()}</td>
+                                            <td class="actions-cell">
+                                                <a href="/analysis/${a.id}" class="btn-action btn-action-view" title="Inspect">🔍 Inspect</a>
+                                                <a href="/map?id=${a.id}" class="btn-action btn-action-map" title="Map">🗺️ Map</a>
+                                                <a href="/analysis/${a.id}/report" class="btn-action btn-action-report" target="_blank" title="Report">📄 Report</a>
+                                                <button class="btn-action btn-action-del" onclick="deleteAnalysis(${a.id})" title="Delete">🗑️</button>
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+                document.getElementById('historyContainer').innerHTML = html;
+            } catch (e) {
+                console.error('History error:', e);
+            }
+        }
+
+        async function deleteAnalysis(id) {
+            if (confirm(`Are you sure you want to delete analysis run #${id}?`)) {
+                try {
+                    await fetch(`/api/analysis/${id}`, { method: 'DELETE' });
+                    loadData();
+                } catch (e) {
+                    alert('Deletion failed: ' + e);
+                }
+            }
+        }
+
+        loadData();
+    </script>
+</body>
+</html>

@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auto Satellite Analysis - GeoView</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+        }
+        
+        .navbar {
+            background: #0f172a;
+            color: white;
+            padding: 14px 28px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .navbar .brand { font-size: 20px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .nav-links a {
+            color: #cbd5e1;
+            text-decoration: none;
+            font-size: 13.5px;
+            font-weight: 500;
+            padding: 6px 12px;
+            border-radius: 6px;
+            transition: all 0.2s;
+        }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        .nav-links a.logout { color: #f87171; }
+        
+        .container { max-width: 860px; margin: 32px auto; padding: 0 20px; }
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 36px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.06);
+            border: 1px solid #e2e8f0;
+        }
+        
+        h1 { font-size: 24px; color: #0f172a; margin-bottom: 6px; }
+        .subtitle { color: #64748b; font-size: 14px; margin-bottom: 24px; }
+        
+        .info-box {
+            background: #f0fdf4;
+            border: 1px solid #bbf7d0;
+            color: #166534;
+            padding: 14px 18px;
+            border-radius: 8px;
+            font-size: 13px;
+            margin-bottom: 24px;
+            line-height: 1.5;
+        }
+        
+        .form-group { margin-bottom: 20px; }
+        label { display: block; font-size: 13.5px; font-weight: 600; color: #334155; margin-bottom: 8px; }
+        
+        .location-wrapper { position: relative; }
+        input[type="text"], input[type="number"], input[type="date"], select {
+            width: 100%;
+            padding: 11px 14px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        input:focus, select:focus { border-color: #2563eb; }
+        
+        .btn-clear {
+            position: absolute;
+            right: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            border: none;
+            background: none;
+            cursor: pointer;
+            font-size: 16px;
+            color: #94a3b8;
+        }
+        .btn-clear:hover { color: #ef4444; }
+        
+        .suggestions {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            background: white;
+            border: 1px solid #cbd5e1;
+            border-radius: 0 0 6px 6px;
+            z-index: 100;
+            max-height: 220px;
+            overflow-y: auto;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            display: none;
+        }
+        .suggestions.active { display: block; }
+        .suggestion-item {
+            padding: 10px 14px;
+            cursor: pointer;
+            border-bottom: 1px solid #f1f5f9;
+            font-size: 13px;
+        }
+        .suggestion-item:hover { background: #eff6ff; }
+        
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        
+        .temporal-box {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            margin: 20px 0;
+            display: flex;
+            gap: 12px;
+            align-items: flex-start;
+        }
+        .temporal-box input { margin-top: 3px; }
+        
+        .btn-submit {
+            width: 100%;
+            padding: 13px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .btn-submit:hover { background: #1d4ed8; }
+        
+        /* Real-Time Progress System */
+        @keyframes pulseRing {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 8px rgba(37, 99, 235, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+        }
+        .progress-pulse-ring {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            background: #dbeafe;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            animation: pulseRing 1.5s infinite;
+        }
+        .pulse-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #2563eb;
+        }
+        @keyframes bulletPulse {
+            0% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.3; transform: scale(0.85); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+        .pulse-bullet {
+            display: inline-block;
+            animation: bulletPulse 1s infinite ease-in-out;
+        }
+        
+        .loading { display: none; text-align: center; margin: 30px 0; }
+        .spinner {
+            border: 3.5px solid #f1f5f9;
+            border-top: 3.5px solid #2563eb;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 12px;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        .results-panel { display: none; margin-top: 30px; border-top: 2px solid #f1f5f9; padding-top: 24px; }
+        .result-item {
+            background: #f8fafc;
+            border: 1.5px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        .result-item.alert-high { border-left: 5px solid #ef4444; }
+        .result-item.alert-medium { border-left: 5px solid #f59e0b; }
+        .result-item.alert-low { border-left: 5px solid #10b981; }
+        
+        .map-box { height: 350px; border-radius: 8px; margin: 16px 0; }
+        
+        .images-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin: 20px 0; }
+        @media (max-width: 760px) { .images-grid { grid-template-columns: 1fr; } }
+        .img-card { border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: white; text-align: center; }
+        .img-card img { width: 100%; height: 180px; object-fit: contain; background: #0f172a; border-radius: 4px; margin-bottom: 6px; }
+        
+        .actions-bar { display: flex; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
+        .btn-act { padding: 9px 18px; border-radius: 6px; font-size: 13.5px; font-weight: 600; text-decoration: none; }
+        .btn-act-primary { background: #2563eb; color: white; }
+        .btn-act-outline { background: white; color: #2563eb; border: 1.5px solid #2563eb; }
+        
+        .disclaimer-box {
+            background: #fffbeb;
+            border: 1px solid #fef3c7;
+            border-left: 4px solid #f59e0b;
+            padding: 14px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            color: #92400e;
+            margin-top: 22px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/auto-analyze" class="active">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map">Change Map</a>
+            <a href="/visualization">Swipe Explorer</a>
+            <a href="/reports">Reports</a>
+            <a href="/landowners">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" class="logout">Logout</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="card">
+            <h1>🛰️ Automatic Sentinel-2 Area Analysis</h1>
+            <p class="subtitle">Query high-resolution European Space Agency Sentinel-2 optical scenes with automated Scene Classification Layer (SCL) cloud screening and change detection.</p>
+            
+            <div class="info-box">
+                <strong>Pipeline Overview:</strong> GeoView searches for cloud-free scenes near your selected dates, removes cloudy/obscured pixels, aligns multi-temporal bands, calculates difference contours, and plots detected anomaly regions.
+            </div>
+
+            <form id="analyzeForm">
+                <div class="form-group">
+                    <label>Target Location (Search Place or City)</label>
+                    <div class="location-wrapper">
+                        <input type="text" id="areaName" name="area_name" placeholder="e.g. Mumbai, Bengaluru, Delhi, Amazon Rainforest..." autocomplete="off">
+                        <button type="button" class="btn-clear" id="clearLocation">✕</button>
+                        <div class="suggestions" id="suggestions"></div>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Or Exact Geographic Coordinates</label>
+                    <div class="grid-2">
+                        <input type="number" id="latitude" name="latitude" step="any" min="-90" max="90" placeholder="Latitude (-90 to 90)">
+                        <input type="number" id="longitude" name="longitude" step="any" min="-180" max="180" placeholder="Longitude (-180 to 180)">
+                    </div>
+                    <div id="coordStatus" style="font-size:12px; color:#2563eb; margin-top:4px;"></div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label>Before Observation Date (T1)</label>
+                        <input type="date" id="fromDate" name="from_date" required>
+                    </div>
+                    <div class="form-group">
+                        <label>After Observation Date (T2)</label>
+                        <input type="date" id="toDate" name="to_date" required>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Bounding Analysis Area Radius</label>
+                    <select id="areaSize" name="area_size">
+                        <option value="0.005">Focused Parcel (~1 km² / &plusmn;0.005&deg;)</option>
+                        <option value="0.01" selected>Standard Urban Sector (~4 km² / &plusmn;0.01&deg;)</option>
+                        <option value="0.02">Expanded Region (~16 km² / &plusmn;0.02&deg;)</option>
+                        <option value="0.03">Regional District (~36 km² / &plusmn;0.03&deg;)</option>
+                    </select>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label>ML Change Sensitivity (Trained Siamese U-Net)</label>
+                        <select id="sensitivity" name="sensitivity">
+                            <option value="high">High Sensitivity (35% threshold - Subtle variations &amp; clearing)</option>
+                            <option value="medium" selected>Medium Sensitivity (50% threshold - Calibrated optimal F1)</option>
+                            <option value="low">Low Sensitivity (65% threshold - Confirmed urban changes only)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Alert Siren &amp; Sound Notification</label>
+                        <div style="display:flex; align-items:center; gap:10px; background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:6px; padding:7px 12px;">
+                            <button type="button" id="toggleAudioBtn" style="background:#2563eb; color:white; border:none; border-radius:5px; padding:6px 10px; font-size:12px; cursor:pointer; font-weight:600;">🔊 Sound: ON</button>
+                            <input type="range" id="volumeSlider" min="0" max="1" step="0.05" value="0.7" style="flex:1; cursor:pointer;" title="Siren Volume">
+                            <button type="button" id="testSirenBtn" style="background:#e2e8f0; color:#1e293b; border:1px solid #cbd5e1; border-radius:5px; padding:6px 8px; font-size:11.5px; cursor:pointer;">▶ Test</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="temporal-box">
+                    <input type="checkbox" id="temporalAnalysis" name="temporal_analysis" value="1">
+                    <div>
+                        <strong style="font-size:13.5px; color:#0f172a;">Include Multi-Year Dynamic World Land-Cover Assessment</strong>
+                        <p style="font-size:12px; color:#64748b; margin-top:3px;">
+                            Uses Google Dynamic World V1 monthly probabilities to identify multi-seasonal trends in built-up areas, trees, water, and bare soil. (Requires Google Earth Engine credentials).
+                        </p>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn-submit" id="submitBtn">🛰️ Fetch &amp; Analyze Satellite Imagery</button>
+            </form>
+
+            <!-- Real-Time Analysis Progress System -->
+            <div class="progress-card" id="progressCard" style="display:none; background:#ffffff; border:1.5px solid #cbd5e1; border-radius:12px; padding:22px; margin:24px 0; box-shadow:0 10px 25px -5px rgba(15,23,42,0.08);">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <div class="progress-pulse-ring" id="progressPulseRing">
+                            <span class="pulse-dot"></span>
+                        </div>
+                        <div>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <h3 id="progressStageTitle" style="margin:0; font-size:16px; color:#0f172a; font-weight:700;">Initializing Pipeline...</h3>
+                                <span id="progressStageBadge" style="font-size:11px; background:#e0e7ff; color:#3730a3; padding:2px 8px; border-radius:12px; font-weight:600;">Stage 1 / 10</span>
+                            </div>
+                            <p id="progressStageDesc" style="margin:4px 0 0; font-size:12.5px; color:#64748b;">Resolving target coordinates, study area bounds, and geodesic projection...</p>
+                        </div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div style="font-size:28px; font-weight:800; color:#2563eb; line-height:1;" id="progressPercent">5%</div>
+                        <div style="font-size:11.5px; color:#64748b; margin-top:4px;">Elapsed: <span id="progressTimer" style="font-family:monospace; font-weight:700; color:#0f172a;">00:00</span></div>
+                    </div>
+                </div>
+
+                <!-- Animated Multi-Color Progress Track -->
+                <div style="width:100%; height:12px; background:#e2e8f0; border-radius:6px; overflow:hidden; position:relative; margin-bottom:16px;">
+                    <div id="progressBar" style="width:5%; height:100%; background:linear-gradient(90deg, #2563eb, #3b82f6, #06b6d4, #10b981); border-radius:6px; transition:width 0.3s ease; box-shadow:0 0 10px rgba(37,99,235,0.4);"></div>
+                </div>
+
+                <!-- Live Stages Milestone Checklist -->
+                <div class="stages-checklist" id="stagesChecklist" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:8px; background:#f8fafc; padding:14px; border-radius:8px; border:1px solid #e2e8f0;">
+                </div>
+
+                <!-- Footer with cancel action -->
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:16px; padding-top:12px; border-top:1px solid #f1f5f9;">
+                    <span style="font-size:11.5px; color:#64748b;" id="liveTelemetryNote">⚡ Live Server Milestone Telemetry &bull; Sub-second Polling</span>
+                    <button type="button" id="cancelJobBtn" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:6px; padding:6px 14px; font-size:12px; font-weight:600; cursor:pointer; transition:all 0.2s;">✕ Cancel Analysis</button>
+                </div>
+            </div>
+
+            <div class="results-panel" id="resultsPanel">
+                <div id="resultsContent"></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script>
+        const areaInput = document.getElementById('areaName');
+        const clearBtn = document.getElementById('clearLocation');
+        const suggestions = document.getElementById('suggestions');
+        const latInput = document.getElementById('latitude');
+        const lonInput = document.getElementById('longitude');
+        const coordStatus = document.getElementById('coordStatus');
+        const form = document.getElementById('analyzeForm');
+        const progressCard = document.getElementById('progressCard');
+        const progressPercent = document.getElementById('progressPercent');
+        const progressBar = document.getElementById('progressBar');
+        const progressStageTitle = document.getElementById('progressStageTitle');
+        const progressStageDesc = document.getElementById('progressStageDesc');
+        const progressStageBadge = document.getElementById('progressStageBadge');
+        const progressTimer = document.getElementById('progressTimer');
+        const cancelJobBtn = document.getElementById('cancelJobBtn');
+        const submitBtn = document.getElementById('submitBtn');
+        const resultsPanel = document.getElementById('resultsPanel');
+        const resultsContent = document.getElementById('resultsContent');
+        const toggleAudioBtn = document.getElementById('toggleAudioBtn');
+        const volumeSlider = document.getElementById('volumeSlider');
+        const testSirenBtn = document.getElementById('testSirenBtn');
+
+        let pollTimer = null;
+        let elapsedTimer = null;
+        let startTime = null;
+        let currentJobId = null;
+
+        const STAGES = [
+            { index: 1, name: "Area Coordinates & Geodesy", desc: "Geographic bounding quadrangle" },
+            { index: 2, name: "Sentinel-2 Scene Search", desc: "STAC catalogue query" },
+            { index: 3, name: "Cloud Masking & SCL Screening", desc: "Harmonizing spectral bands" },
+            { index: 4, name: "Siamese U-Net Neural Inference", desc: "Deep learning change map" },
+            { index: 5, name: "Anomaly Clustering & Geometry", desc: "Polygon contour extraction" },
+            { index: 6, name: "Biophysical Spectral Indices", desc: "VARI, NDWI, impervious built-up" },
+            { index: 7, name: "ERA5 Climate Reanalysis", desc: "Historical weather anomalies" },
+            { index: 8, name: "Hydrography & Spatial Zoning", desc: "Geodesic buffer setbacks" },
+            { index: 9, name: "EtiologyNet & Legality Audit", desc: "Cause classification & statutes" },
+            { index: 10, name: "Database Persistence & Report", desc: "Committing immutable record" }
+        ];
+
+        function renderChecklist(activeIdx, isFailed = false) {
+            const container = document.getElementById('stagesChecklist');
+            if (!container) return;
+            container.innerHTML = STAGES.map(s => {
+                let icon = '<span style="color:#cbd5e1; font-weight:700;">○</span>';
+                let cls = 'color:#64748b;';
+                let bg = 'background:transparent;';
+                if (s.index < activeIdx || (activeIdx === 10 && !isFailed)) {
+                    icon = '<span style="color:#10b981; font-weight:800;">✓</span>';
+                    cls = 'color:#0f172a; font-weight:600;';
+                } else if (s.index === activeIdx) {
+                    if (isFailed) {
+                        icon = '<span style="color:#ef4444; font-weight:800;">✕</span>';
+                        cls = 'color:#b91c1c; font-weight:700;';
+                        bg = 'background:#fef2f2; border:1px solid #fee2e2; border-radius:4px; padding:3px 6px;';
+                    } else {
+                        icon = '<span class="pulse-bullet" style="color:#2563eb; font-weight:900;">●</span>';
+                        cls = 'color:#1d4ed8; font-weight:700;';
+                        bg = 'background:#eff6ff; border:1px solid #dbeafe; border-radius:4px; padding:3px 6px;';
+                    }
+                }
+                return `
+                    <div style="display:flex; align-items:center; gap:8px; font-size:12px; ${cls} ${bg}">
+                        <div style="width:16px; text-align:center;">${icon}</div>
+                        <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${s.desc}">
+                            ${s.name}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function formatElapsed(seconds) {
+            const m = Math.floor(seconds / 60);
+            const s = Math.floor(seconds % 60);
+            return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+        }
+
+        if (cancelJobBtn) {
+            cancelJobBtn.addEventListener('click', async () => {
+                if (!currentJobId) return;
+                cancelJobBtn.disabled = true;
+                cancelJobBtn.innerText = 'Cancelling...';
+                try {
+                    await fetch(`/api/analysis/job/${currentJobId}/cancel`, { method: 'POST' });
+                } catch (err) {
+                    console.warn('Cancel request error:', err);
+                }
+            });
+        }
+
+        // Audio State & Synthesizer
+        let audioContext = null;
+        let soundEnabled = true;
+        let sirenVolume = 0.7;
+        const playedAlerts = new Set();
+
+        function initAudio() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+        }
+
+        function playAlertSiren() {
+            if (!soundEnabled) return;
+            try {
+                initAudio();
+                const now = audioContext.currentTime;
+                const osc = audioContext.createOscillator();
+                const gain = audioContext.createGain();
+
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(620, now);
+                osc.frequency.exponentialRampToValueAtTime(950, now + 0.35);
+                osc.frequency.exponentialRampToValueAtTime(620, now + 0.70);
+                osc.frequency.exponentialRampToValueAtTime(950, now + 1.05);
+                osc.frequency.exponentialRampToValueAtTime(620, now + 1.40);
+
+                gain.gain.setValueAtTime(sirenVolume, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
+
+                osc.connect(gain);
+                gain.connect(audioContext.destination);
+
+                osc.start(now);
+                osc.stop(now + 1.45);
+            } catch (err) {
+                console.warn('Audio alert warning:', err);
+            }
+        }
+
+        toggleAudioBtn.addEventListener('click', () => {
+            initAudio();
+            soundEnabled = !soundEnabled;
+            if (soundEnabled) {
+                toggleAudioBtn.innerHTML = '🔊 Sound: ON';
+                toggleAudioBtn.style.background = '#2563eb';
+            } else {
+                toggleAudioBtn.innerHTML = '🔇 Sound: OFF';
+                toggleAudioBtn.style.background = '#64748b';
+            }
+        });
+
+        volumeSlider.addEventListener('input', e => {
+            sirenVolume = parseFloat(e.target.value);
+        });
+
+        testSirenBtn.addEventListener('click', () => {
+            initAudio();
+            playAlertSiren();
+        });
+
+        // Setup default dates
+        const now = new Date();
+        document.getElementById('toDate').value = now.toISOString().split('T')[0];
+        const thirtyDaysAgo = new Date();
+        thirtyDaysAgo.setDate(now.getDate() - 45);
+        document.getElementById('fromDate').value = thirtyDaysAgo.toISOString().split('T')[0];
+
+        // Clear location button
+        clearBtn.addEventListener('click', () => {
+            areaInput.value = '';
+            latInput.value = '';
+            lonInput.value = '';
+            coordStatus.textContent = '';
+            suggestions.classList.remove('active');
+        });
+
+        // Place suggestions
+        areaInput.addEventListener('input', async function() {
+            const query = this.value.trim();
+            if (query.length < 2) {
+                suggestions.classList.remove('active');
+                return;
+            }
+            try {
+                const res = await fetch(`/api/search-areas?q=${encodeURIComponent(query)}`);
+                const data = await res.json();
+                if (data.length === 0) {
+                    suggestions.classList.remove('active');
+                    return;
+                }
+                suggestions.innerHTML = data.map(item => `
+                    <div class="suggestion-item" onclick='selectPlace(${JSON.stringify(item)})'>
+                        <strong>${item.name}</strong>
+                        <div style="font-size:11px; color:#64748b;">${Number(item.latitude).toFixed(4)}, ${Number(item.longitude).toFixed(4)}</div>
+                    </div>
+                `).join('');
+                suggestions.classList.add('active');
+            } catch (e) {
+                console.error('Search error:', e);
+            }
+        });
+
+        function selectPlace(item) {
+            areaInput.value = item.name;
+            latInput.value = Number(item.latitude).toFixed(5);
+            lonInput.value = Number(item.longitude).toFixed(5);
+            coordStatus.textContent = `✓ Selected: ${Number(item.latitude).toFixed(4)}, ${Number(item.longitude).toFixed(4)}`;
+            suggestions.classList.remove('active');
+        }
+
+        document.addEventListener('click', e => {
+            if (e.target !== areaInput) suggestions.classList.remove('active');
+        });
+
+        // Reverse geocoding on manual lat/lon input
+        async function checkCoords() {
+            const lat = latInput.value.trim();
+            const lon = lonInput.value.trim();
+            if (lat && lon && !areaInput.value.trim()) {
+                try {
+                    const res = await fetch(`/api/reverse-geocode?lat=${lat}&lon=${lon}`);
+                    const d = await res.json();
+                    if (d.name) {
+                        areaInput.value = d.name;
+                        coordStatus.textContent = `✓ Resolved: ${d.name}`;
+                    }
+                } catch (e) {}
+            }
+        }
+        latInput.addEventListener('change', checkCoords);
+        lonInput.addEventListener('change', checkCoords);
+
+        function displayResults(d) {
+            const isSignificant = (d.changed_ratio || 0) >= 0.05;
+            const isModerate = (d.changed_ratio || 0) >= 0.01;
+            const alertClass = isSignificant ? 'alert-high' : (isModerate ? 'alert-medium' : 'alert-low');
+            const alertIcon = isSignificant ? '🔴' : (isModerate ? '🟡' : '🟢');
+
+            // Trigger Audio Siren if significant change detected and not previously alerted
+            if (isSignificant && !playedAlerts.has(d.id)) {
+                playedAlerts.add(d.id);
+                playAlertSiren();
+            }
+
+            // Image blur / quality notices
+            let blurWarningHtml = '';
+            const beforeBlur = d.before_quality && d.before_quality.is_blurry;
+            const afterBlur = d.after_quality && d.after_quality.is_blurry;
+            if (beforeBlur || afterBlur) {
+                blurWarningHtml = `
+                    <div style="background:#fffbeb; border:1px solid #fef3c7; color:#b45309; padding:10px 14px; border-radius:6px; font-size:12.5px; margin:12px 0;">
+                        ⚠️ <strong>Image Blur Warning:</strong> Reduced edge sharpness detected (T1 Laplacian Var: ${d.before_quality ? d.before_quality.variance : 'N/A'}, T2: ${d.after_quality ? d.after_quality.variance : 'N/A'}). Subtle pixel changes may be softened.
+                    </div>
+                `;
+            }
+
+            // Cloud contamination notices
+            let cloudWarningHtml = '';
+            if (d.cloud_warning || (d.before_scene_cloud_cover > 30) || (d.after_scene_cloud_cover > 30)) {
+                cloudWarningHtml = `
+                    <div style="background:#fef2f2; border:1px solid #fee2e2; color:#b91c1c; padding:10px 14px; border-radius:6px; font-size:12.5px; margin:12px 0;">
+                        ☁️ <strong>Cloud Screening Notice:</strong> Elevated cloud coverage detected. Per-pixel cloud masks have been applied to prevent false anomaly alarms in clouded areas.
+                    </div>
+                `;
+            }
+
+            let html = `
+                <div class="result-item ${alertClass}">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                        <h2 style="font-size:18px; color:#0f172a; margin:0;">${alertIcon} ${d.alert}</h2>
+                        <span style="font-size:11.5px; background:#e0e7ff; color:#3730a3; padding:4px 8px; border-radius:4px; font-weight:600;">🧠 ${d.model_used || 'Siamese U-Net'} (${d.sensitivity || 'Medium'} Sensitivity)</span>
+                    </div>
+                    <p style="font-size:14px; color:#475569;">Target Location: <strong>${d.area}</strong> (${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)})</p>
+                    
+                    ${blurWarningHtml}
+                    ${cloudWarningHtml}
+
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:16px 0;">
+                        <div style="background:white; padding:12px; border-radius:6px; border:1px solid #e2e8f0;">
+                            <div style="font-size:11.5px; color:#64748b; font-weight:600;">CHANGED PIXELS</div>
+                            <div style="font-size:20px; font-weight:700; color:#2563eb;">${Number(d.change_value).toLocaleString()} px</div>
+                        </div>
+                        <div style="background:white; padding:12px; border-radius:6px; border:1px solid #e2e8f0;">
+                            <div style="font-size:11.5px; color:#64748b; font-weight:600;">SURFACE CHANGE RATIO</div>
+                            <div style="font-size:20px; font-weight:700; color:#0f172a;">${(d.changed_ratio * 100).toFixed(2)}%</div>
+                        </div>
+                    </div>
+
+                    <div style="font-size:13px; color:#334155; line-height:1.6;">
+                        <div>&bull; <strong>Scene Dates:</strong> T1: ${d.before_date} &bull; T2: ${d.after_date}</div>
+                        <div>&bull; <strong>Clear Pixel Percentage:</strong> Before: ${d.before_area_clear_percent}% (Cloud: ${d.before_scene_cloud_cover}%) &bull; After: ${d.after_area_clear_percent}% (Cloud: ${d.after_scene_cloud_cover}%)</div>
+                        <div>&bull; <strong>Anomaly Clusters Identified:</strong> ${d.boxes ? d.boxes.length : 0} distinct regions</div>
+                        <div>&bull; <strong>Detection Threshold:</strong> ${(d.threshold_used ? (d.threshold_used * 100).toFixed(0) : '50')}% confidence cut-off</div>
+                        <div>&bull; <strong>Legal Assessment:</strong> <span style="color:#d97706; font-weight:600;">${d.legality || 'Unverified'}</span></div>
+                    </div>
+                </div>
+
+                ${(() => {
+                    if (!d.geospatial_intelligence) return '';
+                    const gi = d.geospatial_intelligence;
+                    const etio = gi.etiology_classification || {};
+                    const reg = gi.regulatory_compliance || {};
+                    const env = gi.environmental_weather ? gi.environmental_weather.summary : {};
+                    const spec = gi.spectral_biophysical || {};
+                    const veg = spec.vegetation || {};
+                    const hydro = spec.hydrology || {};
+                    const built = spec.built_up || {};
+                    const traj = gi.temporal_timeline ? gi.temporal_timeline.trajectory_analysis : {};
+
+                    const etioBadge = etio.is_anthropogenic ? '🚜 Anthropogenic Activity' : '🌿 Natural Environmental Dynamic';
+                    const etioColor = etio.is_anthropogenic ? '#b45309' : '#15803d';
+
+                    return `
+                    <div style="background:white; border-radius:10px; border:1.5px solid #cbd5e1; padding:20px; margin:20px 0; box-shadow:0 4px 12px rgba(0,0,0,0.03);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1.5px solid #f1f5f9; padding-bottom:12px; margin-bottom:16px;">
+                            <h3 style="font-size:17px; color:#0f172a; margin:0; display:flex; align-items:center; gap:8px;">
+                                🧠 AI Geospatial Environmental &amp; Legality Intelligence
+                            </h3>
+                            <div style="display:flex; gap:8px; align-items:center;">
+                                <span style="font-size:12px; font-weight:700; padding:4px 10px; border-radius:14px; background:${reg.color_code}22; color:${reg.color_code}; border:1px solid ${reg.color_code};">
+                                    ⚖️ ${reg.risk_badge || 'ASSESSMENT'}
+                                </span>
+                                <span style="font-size:12px; font-weight:600; padding:4px 10px; border-radius:14px; background:${etioColor}18; color:${etioColor};">
+                                    ${etioBadge}
+                                </span>
+                            </div>
+                        </div>
+
+                        <!-- Etiology & Cause -->
+                        <div style="background:#f8fafc; border-left:4px solid #2563eb; border-radius:6px; padding:14px; margin-bottom:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                <strong style="color:#0f172a; font-size:15px;">Primary Etiology: ${etio.primary_etiology || 'Under Analysis'}</strong>
+                                <span style="font-size:12px; font-weight:700; color:#2563eb;">EtiologyNet Confidence: ${(Number(etio.confidence_score || 0.85) * 100).toFixed(1)}%</span>
+                            </div>
+                            <p style="font-size:13px; color:#475569; margin-top:6px; margin-bottom:0;">
+                                ${reg.rationale || 'Multi-factor synthesis complete.'}
+                            </p>
+                        </div>
+
+                        <!-- Regulatory Compliance Box -->
+                        <div style="background:#fffaf0; border:1px solid #feebc8; border-radius:8px; padding:16px; margin-bottom:16px;">
+                            <h4 style="font-size:14px; color:#9c4221; margin:0 0 8px 0;">⚖️ Statutory Regulatory Audit: ${reg.category_name || 'Standard Verification'}</h4>
+                            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; font-size:12.5px; color:#4a5568;">
+                                <div><strong>Governing Statute:</strong> ${reg.applicable_statute || 'Zoning Code'}</div>
+                                <div><strong>Statutory Buffer Requirement:</strong> ${reg.statutory_buffer_meters ? reg.statutory_buffer_meters + ' meters' : 'N/A'}</div>
+                                <div><strong>Observed Natural Water Setback:</strong> ${reg.observed_setback_meters ? reg.observed_setback_meters + ' meters' : 'Clear'}</div>
+                                <div><strong>Recommended Authority Action:</strong> ${reg.recommended_action || 'Routine check'}</div>
+                            </div>
+                        </div>
+
+                        <!-- Environmental & Spectral Grid -->
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin-bottom:14px;">
+                            <!-- Weather & Climate -->
+                            <div style="background:#f1f5f9; padding:14px; border-radius:8px;">
+                                <strong style="font-size:13px; color:#0f172a;">🌤️ Historical Climate Reanalysis</strong>
+                                <div style="font-size:12px; color:#334155; margin-top:8px; line-height:1.6;">
+                                    <div>&bull; <strong>Mean Temp:</strong> ${env.mean_temperature_c || 'N/A'}°C (Anomaly: ${env.temperature_anomaly_c > 0 ? '+' : ''}${env.temperature_anomaly_c || 0}°C)</div>
+                                    <div>&bull; <strong>Total Precipitation:</strong> ${env.total_precipitation_mm || 0} mm (Norm: ${env.expected_precipitation_mm || 0} mm)</div>
+                                    <div>&bull; <strong>Soil Moisture:</strong> ${env.mean_soil_moisture || 'N/A'} m³/m³</div>
+                                    <div>&bull; <strong>Drought Stress:</strong> ${env.drought_stress_indicator >= 0.5 ? '⚠️ Elevated (' + env.drought_stress_indicator + ')' : 'Normal (' + (env.drought_stress_indicator || 0) + ')'}</div>
+                                    <div>&bull; <strong>Flood Inundation Risk:</strong> ${env.flood_risk_indicator >= 0.5 ? '🌊 Critical (' + env.flood_risk_indicator + ')' : 'Low (' + (env.flood_risk_indicator || 0) + ')'}</div>
+                                </div>
+                                <p style="font-size:11.5px; color:#64748b; margin-top:8px; margin-bottom:0; font-style:italic;">${env.climate_summary || ''}</p>
+                            </div>
+
+                            <!-- Spectral Indices -->
+                            <div style="background:#f1f5f9; padding:14px; border-radius:8px;">
+                                <strong style="font-size:13px; color:#0f172a;">🌿 Biophysical Spectral Dynamics</strong>
+                                <div style="font-size:12px; color:#334155; margin-top:8px; line-height:1.6;">
+                                    <div>&bull; <strong>Vegetation Index (VARI):</strong> ${veg.vari_before || 0} &rarr; ${veg.vari_after || 0} (&Delta; ${veg.delta_vari_mean > 0 ? '+' : ''}${veg.delta_vari_mean || 0})</div>
+                                    <div>&bull; <strong>Canopy Trend:</strong> ${veg.canopy_trend === 'greening' ? '🟢 Greening (+' + veg.greening_extent_pct + '%)' : (veg.canopy_trend === 'loss' ? '🔴 Browning / Loss (-' + veg.browning_extent_pct + '%)' : 'Stable')}</div>
+                                    <div>&bull; <strong>Water Dynamic (NDWI):</strong> ${hydro.hydrological_trend || 'stable'} (&Delta; ${hydro.delta_ndwi_mean || 0})</div>
+                                    <div>&bull; <strong>Impervious / Built-up:</strong> ${built.urbanization_trend === 'expanding' ? '🏗️ Expanding (+ ' + built.new_impervious_pct + '% built)' : 'Stable / Negligible'}</div>
+                                </div>
+                            </div>
+
+                            <!-- Temporal Progression -->
+                            <div style="background:#f1f5f9; padding:14px; border-radius:8px;">
+                                <strong style="font-size:13px; color:#0f172a;">⏳ Temporal Trajectory &amp; Onset</strong>
+                                <div style="font-size:12px; color:#334155; margin-top:8px; line-height:1.6;">
+                                    <div>&bull; <strong>Detected Anomaly Onset:</strong> ${traj.first_observed_onset_date || 'Baseline Interval'}</div>
+                                    <div>&bull; <strong>Progression Pattern:</strong> ${traj.progression_pattern || 'Dynamic'}</div>
+                                    <div>&bull; <strong>Persistence / Permanence:</strong> ${traj.persistence_indicator || 'Medium'}</div>
+                                    <div>&bull; <strong>Reversibility:</strong> ${traj.is_reversible_phenomenon ? 'Yes (Seasonal/Ecological)' : 'No (Structural Transformation)'}</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="font-size:11.5px; color:#718096; background:#edf2f7; padding:8px 12px; border-radius:5px; border-left:3px solid #a0aec0;">
+                            🛡️ <strong>Evidentiary Safeguard:</strong> ${reg.disclaimer || 'Official land survey required.'}
+                        </div>
+                    </div>
+                    `;
+                })()}
+
+                <h3 style="font-size:16px; margin-top:20px;">Geographical Evidence Imagery</h3>
+                <div class="images-grid">
+                    <div class="img-card">
+                        <img src="${d.before_image}" alt="Before Scene">
+                        <div style="font-size:12px; font-weight:600;">Before Image (${d.before_date})</div>
+                    </div>
+                    <div class="img-card">
+                        <img src="${d.after_image}" alt="After Scene">
+                        <div style="font-size:12px; font-weight:600;">After Image (${d.after_date})</div>
+                    </div>
+                    <div class="img-card">
+                        <img src="${d.change_visualization}" alt="Change Overlay">
+                        <div style="font-size:12px; font-weight:600;">Change Overlay Mask</div>
+                    </div>
+                </div>
+
+                <h3 style="font-size:16px; margin-top:20px;">Georeferenced Anomaly Mapping</h3>
+                <p style="font-size:12px; color:#64748b; margin-bottom:8px;">Blue bounding box is the requested scope; red boxes denote identified change clusters.</p>
+                <div id="resultMap" class="map-box"></div>
+
+                <div class="actions-bar">
+                    <a href="/analysis/${d.id}" class="btn-act btn-act-primary">🔍 Inspect Analysis Record</a>
+                    <a href="/analysis/${d.id}/report" target="_blank" class="btn-act btn-act-outline">📄 Generate Report (PDF)</a>
+                    <a href="/map?id=${d.id}" class="btn-act btn-act-outline">🗺️ View on Full Map</a>
+                    <a href="/dashboard" class="btn-act btn-act-outline">📊 Dashboard</a>
+                </div>
+
+                <div class="disclaimer-box">
+                    <strong>⚠️ Scientific &amp; Legal Decoupling:</strong> The observed differences represent physical surface variations detected across satellite optical bands. Satellite images cannot establish ownership, legality, building permits, or authorized zoning without municipal survey numbers and certified field verification.
+                </div>
+            `;
+
+            resultsContent.innerHTML = html;
+            resultsPanel.style.display = 'block';
+
+            // Initialize Leaflet map
+            setTimeout(() => {
+                const rMap = L.map('resultMap').setView([d.latitude, d.longitude], 14);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '&copy; OpenStreetMap contributors',
+                    maxZoom: 19
+                }).addTo(rMap);
+
+                L.marker([d.latitude, d.longitude]).addTo(rMap).bindPopup(`<strong>${d.area}</strong>`).openPopup();
+
+                const size = d.area_size || 0.01;
+                const bounds = [[d.latitude - size, d.longitude - size], [d.latitude + size, d.longitude + size]];
+                L.rectangle(bounds, { color: '#2563eb', weight: 2, fillOpacity: 0.1 }).addTo(rMap);
+                rMap.fitBounds(bounds);
+
+                if (d.boxes && d.boxes.length) {
+                    d.boxes.forEach((b, idx) => {
+                        if (b.tl_lat && b.br_lat && b.tl_lon && b.br_lon) {
+                            L.rectangle([[b.br_lat, b.tl_lon], [b.tl_lat, b.br_lon]], {
+                                color: '#ef4444',
+                                weight: 2,
+                                fillOpacity: 0.35
+                            }).addTo(rMap).bindPopup(`<strong>Anomaly Region #${idx+1}</strong><br>Area: ${b.area_pixels} px`);
+                        }
+                    });
+                }
+            }, 100);
+        }
+
+        // Form submission with real-time milestone progress tracking
+        form.addEventListener('submit', async e => {
+            e.preventDefault();
+            resultsPanel.style.display = 'none';
+            progressCard.style.display = 'block';
+            submitBtn.disabled = true;
+            submitBtn.innerText = '⏳ Analysis in Progress...';
+            if (cancelJobBtn) {
+                cancelJobBtn.disabled = false;
+                cancelJobBtn.innerText = '✕ Cancel Analysis';
+            }
+
+            // Reset progress state
+            progressPercent.innerText = '5%';
+            progressBar.style.width = '5%';
+            progressBar.style.background = 'linear-gradient(90deg, #2563eb, #3b82f6, #06b6d4, #10b981)';
+            progressStageTitle.innerText = 'Initializing Pipeline...';
+            progressStageDesc.innerText = 'Resolving target coordinates, study area bounds, and geodesic projection...';
+            progressStageBadge.innerText = 'Stage 1 / 10';
+            progressTimer.innerText = '00:00';
+            renderChecklist(1);
+
+            startTime = Date.now();
+            if (elapsedTimer) clearInterval(elapsedTimer);
+            elapsedTimer = setInterval(() => {
+                const elSec = Math.floor((Date.now() - startTime) / 1000);
+                progressTimer.innerText = formatElapsed(elSec);
+            }, 500);
+
+            const fd = new FormData(form);
+            fd.append('async', '1');
+
+            try {
+                const startRes = await fetch('/auto-analyze', { method: 'POST', body: fd });
+                const startData = await startRes.json();
+                if (!startRes.ok) throw new Error(startData.error || 'Failed to initialize analysis job');
+
+                currentJobId = startData.job_id;
+
+                // Start polling status
+                if (pollTimer) clearInterval(pollTimer);
+                pollTimer = setInterval(async () => {
+                    try {
+                        const jobRes = await fetch(`/api/analysis/job/${currentJobId}`);
+                        if (!jobRes.ok) {
+                            throw new Error('Analysis job status query failed.');
+                        }
+                        const job = await jobRes.json();
+
+                        // Update progress UI
+                        const pct = Math.min(100, Math.max(5, job.progress || 5));
+                        progressPercent.innerText = pct + '%';
+                        progressBar.style.width = pct + '%';
+                        progressStageTitle.innerText = job.stage || 'Processing...';
+                        progressStageDesc.innerText = job.message || '';
+                        progressStageBadge.innerText = `Stage ${job.stage_index || 1} / 10`;
+                        renderChecklist(job.stage_index || 1);
+
+                        if (job.status === 'completed') {
+                            clearInterval(pollTimer);
+                            clearInterval(elapsedTimer);
+                            pollTimer = null;
+                            elapsedTimer = null;
+
+                            progressPercent.innerText = '100%';
+                            progressBar.style.width = '100%';
+                            progressBar.style.background = '#10b981';
+                            progressStageTitle.innerText = 'Analysis Completed & Verified';
+                            progressStageDesc.innerText = 'All scientific milestones computed and verified successfully.';
+                            renderChecklist(10);
+                            submitBtn.disabled = false;
+                            submitBtn.innerText = '🛰️ Fetch & Analyze Satellite Imagery';
+
+                            // Render complete report results
+                            displayResults(job.result);
+                            setTimeout(() => {
+                                resultsPanel.scrollIntoView({ behavior: 'smooth' });
+                            }, 150);
+                        } else if (job.status === 'failed') {
+                            clearInterval(pollTimer);
+                            clearInterval(elapsedTimer);
+                            pollTimer = null;
+                            elapsedTimer = null;
+
+                            progressBar.style.background = '#ef4444';
+                            progressStageTitle.innerText = 'Analysis Failed';
+                            progressStageDesc.innerText = job.error || 'An unexpected error occurred during execution.';
+                            renderChecklist(job.stage_index || 1, true);
+                            submitBtn.disabled = false;
+                            submitBtn.innerText = '🛰️ Fetch & Analyze Satellite Imagery';
+                            alert('Analysis Error: ' + (job.error || 'Pipeline execution failed.'));
+                        } else if (job.status === 'cancelled') {
+                            clearInterval(pollTimer);
+                            clearInterval(elapsedTimer);
+                            pollTimer = null;
+                            elapsedTimer = null;
+
+                            progressBar.style.background = '#94a3b8';
+                            progressStageTitle.innerText = 'Analysis Cancelled';
+                            progressStageDesc.innerText = 'Analysis was cancelled by user.';
+                            renderChecklist(job.stage_index || 1, true);
+                            submitBtn.disabled = false;
+                            submitBtn.innerText = '🛰️ Fetch & Analyze Satellite Imagery';
+                        }
+                    } catch (pollErr) {
+                        console.error('Job polling error:', pollErr);
+                    }
+                }, 350);
+
+            } catch (err) {
+                if (elapsedTimer) clearInterval(elapsedTimer);
+                if (pollTimer) clearInterval(pollTimer);
+                progressCard.style.display = 'none';
+                submitBtn.disabled = false;
+                submitBtn.innerText = '🛰️ Fetch & Analyze Satellite Imagery';
+                alert('Analysis Error: ' + err.message);
+            }
+        });
+    </script>
+</body>
+</html>

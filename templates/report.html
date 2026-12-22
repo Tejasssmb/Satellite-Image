@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Submit Field Report - GeoView</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f1f5f9; color: #1e293b; line-height: 1.5; }
+        
+        .navbar {
+            background: #0f172a;
+            color: white;
+            padding: 14px 28px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .navbar .brand { font-size: 20px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .nav-links a { color: #cbd5e1; text-decoration: none; font-size: 13.5px; font-weight: 500; padding: 6px 12px; border-radius: 6px; }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        .nav-links a.logout { color: #f87171; }
+        
+        .container { max-width: 760px; margin: 36px auto; padding: 0 20px; }
+        .card { background: white; border-radius: 12px; padding: 36px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
+        
+        h1 { font-size: 24px; color: #0f172a; margin-bottom: 6px; }
+        .subtitle { font-size: 14px; color: #64748b; margin-bottom: 24px; }
+        
+        .form-group { margin-bottom: 18px; }
+        label { display: block; font-size: 13.5px; font-weight: 600; color: #334155; margin-bottom: 6px; }
+        input[type="text"], input[type="number"], select, textarea {
+            width: 100%;
+            padding: 10px 14px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 14px;
+            outline: none;
+        }
+        input:focus, select:focus, textarea:focus { border-color: #2563eb; }
+        
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        
+        .btn-submit {
+            width: 100%;
+            padding: 12px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        .btn-submit:hover { background: #1d4ed8; }
+        
+        #statusMsg { margin-top: 16px; font-size: 14px; text-align: center; font-weight: 600; }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/auto-analyze">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map">Change Map</a>
+            <a href="/visualization">Swipe Explorer</a>
+            <a href="/reports" class="active">Reports</a>
+            <a href="/landowners">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" class="logout">Logout</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="card">
+            <h1>📝 Submit Field Verification Report</h1>
+            <p class="subtitle">Log an observed land-surface anomaly or suspicious activity for municipal/administrative verification.</p>
+            
+            <form id="reportForm" enctype="multipart/form-data">
+                <div class="form-group">
+                    <label for="user_name">Observer / Submitter Name</label>
+                    <input type="text" id="user_name" name="user_name" value="{{ session.get('username', '') }}" required>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label for="landowner_id">Associated Landowner (From Registry)</label>
+                        <select id="landowner_id" name="landowner_id">
+                            <option value="">-- Select Landowner (Optional) --</option>
+                            {% for o in landowners %}
+                            <option value="{{ o.id }}">{{ o.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="land_owner">Or Direct Owner/Survey Reference</label>
+                        <input type="text" id="land_owner" name="land_owner" placeholder="Survey No. / Owner Name">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="description">Detailed Description of Observation</label>
+                    <textarea id="description" name="description" rows="4" placeholder="Detail observed change: e.g. tree clearing, boundary fencing, soil excavation, unauthorized foundation work..." required></textarea>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label for="latitude">Latitude</label>
+                        <input type="number" step="0.000001" id="latitude" name="latitude" placeholder="e.g. 19.0760">
+                    </div>
+                    <div class="form-group">
+                        <label for="longitude">Longitude</label>
+                        <input type="number" step="0.000001" id="longitude" name="longitude" placeholder="e.g. 72.8777">
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label for="before_image">Baseline / Earlier Evidence Photo</label>
+                        <input type="file" id="before_image" name="before_image" accept="image/*">
+                    </div>
+                    <div class="form-group">
+                        <label for="after_image">Recent Observation / Ground Photo</label>
+                        <input type="file" id="after_image" name="after_image" accept="image/*">
+                    </div>
+                </div>
+
+                <button type="submit" class="btn-submit">Submit Verification Report</button>
+            </form>
+            <div id="statusMsg"></div>
+        </div>
+    </div>
+
+    <script>
+        document.getElementById('reportForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const msg = document.getElementById('statusMsg');
+            msg.textContent = 'Submitting report...';
+            msg.style.color = '#2563eb';
+
+            const fd = new FormData(this);
+            try {
+                const res = await fetch('/report', { method: 'POST', body: fd });
+                const d = await res.json();
+                if (d.status === 'submitted') {
+                    msg.textContent = '✓ Field verification report logged successfully! Redirecting...';
+                    msg.style.color = '#16a34a';
+                    setTimeout(() => window.location.href = '/reports', 1200);
+                } else {
+                    msg.textContent = 'Submission failed: ' + (d.error || 'Server error');
+                    msg.style.color = '#dc2626';
+                }
+            } catch (err) {
+                msg.textContent = 'Error: ' + err.message;
+                msg.style.color = '#dc2626';
+            }
+        });
+    </script>
+</body>
+</html>

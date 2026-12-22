@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Georeferenced Anomaly Detection - GeoView</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f1f5f9; color: #1e293b; line-height: 1.5; }
+        
+        .navbar {
+            background: #0f172a;
+            color: white;
+            padding: 14px 28px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .navbar .brand { font-size: 20px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .nav-links a { color: #cbd5e1; text-decoration: none; font-size: 13.5px; font-weight: 500; padding: 6px 12px; border-radius: 6px; }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        .nav-links a.logout { color: #f87171; }
+        
+        .container { max-width: 800px; margin: 36px auto; padding: 0 20px; }
+        .card { background: white; border-radius: 12px; padding: 36px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
+        
+        h1 { font-size: 24px; color: #0f172a; margin-bottom: 6px; }
+        .subtitle { font-size: 14px; color: #64748b; margin-bottom: 24px; }
+        
+        .form-group { margin-bottom: 18px; }
+        label { display: block; font-size: 13.5px; font-weight: 600; color: #334155; margin-bottom: 6px; }
+        input[type="text"], input[type="file"] {
+            width: 100%;
+            padding: 10px 14px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 14px;
+            outline: none;
+        }
+        input:focus { border-color: #2563eb; }
+        
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        
+        .btn-submit {
+            width: 100%;
+            padding: 13px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        .btn-submit:hover { background: #1d4ed8; }
+        
+        #resultStatus { margin-top: 18px; font-size: 14px; text-align: center; font-weight: 600; }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/auto-analyze">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map">Change Map</a>
+            <a href="/visualization">Swipe Explorer</a>
+            <a href="/reports">Reports</a>
+            <a href="/landowners">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" class="logout">Logout</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="card">
+            <h1>📍 Georeferenced Anomaly Bounding Detection</h1>
+            <p class="subtitle">Upload two co-registered satellite scenes and specify geographic bounding coordinates. The OpenCV pipeline will extract connected difference contours and project geographic bounding boxes onto the map.</p>
+            
+            <form id="geoAnalyzeForm" enctype="multipart/form-data">
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label for="before">Before Image (T1)</label>
+                        <input type="file" id="before" name="before" accept="image/*" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="after">After Image (T2)</label>
+                        <input type="file" id="after" name="after" accept="image/*" required>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label for="tl_lat">Top-Left Latitude (North)</label>
+                        <input type="text" id="tl_lat" name="tl_lat" placeholder="e.g. 19.1200" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="tl_lon">Top-Left Longitude (West)</label>
+                        <input type="text" id="tl_lon" name="tl_lon" placeholder="e.g. 72.8400" required>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label for="br_lat">Bottom-Right Latitude (South)</label>
+                        <input type="text" id="br_lat" name="br_lat" placeholder="e.g. 19.0400" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="br_lon">Bottom-Right Longitude (East)</label>
+                        <input type="text" id="br_lon" name="br_lon" placeholder="e.g. 72.9200" required>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn-submit">🚀 Analyze &amp; Map Anomaly Polygons</button>
+            </form>
+            <div id="resultStatus"></div>
+        </div>
+    </div>
+
+    <script>
+        const form = document.getElementById('geoAnalyzeForm');
+        const statusDiv = document.getElementById('resultStatus');
+
+        form.addEventListener('submit', async e => {
+            e.preventDefault();
+            statusDiv.textContent = 'Processing pixel subtraction and calculating spatial coordinates...';
+            statusDiv.style.color = '#2563eb';
+
+            const fd = new FormData(form);
+            try {
+                const res = await fetch('/analyze', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (res.ok) {
+                    statusDiv.textContent = '✓ Anomaly detection complete! Redirecting to map view...';
+                    statusDiv.style.color = '#16a34a';
+                    setTimeout(() => {
+                        window.location.href = '/map?id=' + data.id;
+                    }, 1000);
+                } else {
+                    statusDiv.textContent = 'Error: ' + (data.error || 'Processing failed');
+                    statusDiv.style.color = '#dc2626';
+                }
+            } catch (err) {
+                statusDiv.textContent = 'Error: ' + err.message;
+                statusDiv.style.color = '#dc2626';
+            }
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Landowner Registry - GeoView</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f1f5f9; color: #1e293b; line-height: 1.5; }
+        
+        .navbar {
+            background: #0f172a;
+            color: white;
+            padding: 14px 28px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .navbar .brand { font-size: 20px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .nav-links a { color: #cbd5e1; text-decoration: none; font-size: 13.5px; font-weight: 500; padding: 6px 12px; border-radius: 6px; }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        .nav-links a.logout { color: #f87171; }
+        
+        .container { max-width: 1000px; margin: 36px auto; padding: 0 20px; }
+        .card { background: white; border-radius: 12px; padding: 28px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; margin-bottom: 28px; }
+        
+        h1 { font-size: 24px; color: #0f172a; margin-bottom: 6px; }
+        h2 { font-size: 18px; color: #0f172a; margin-bottom: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+        .subtitle { font-size: 14px; color: #64748b; margin-bottom: 24px; }
+        
+        .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+        @media (max-width: 768px) { .grid-3 { grid-template-columns: 1fr; } }
+        
+        label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 6px; }
+        input[type="text"], textarea {
+            width: 100%;
+            padding: 9px 12px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 13.5px;
+            outline: none;
+        }
+        input:focus, textarea:focus { border-color: #2563eb; }
+        
+        .btn-add {
+            background: #2563eb;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-weight: 600;
+            font-size: 14px;
+            cursor: pointer;
+        }
+        .btn-add:hover { background: #1d4ed8; }
+        
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 12px; }
+        thead { background: #f8fafc; border-bottom: 2px solid #e2e8f0; }
+        th { padding: 12px 14px; text-align: left; color: #475569; font-weight: 600; font-size: 12px; text-transform: uppercase; }
+        td { padding: 12px 14px; border-bottom: 1px solid #f1f5f9; }
+        tr:hover { background: #f8fafc; }
+        
+        .btn-del {
+            background: #fff1f2;
+            color: #e11d48;
+            border: 1px solid #fecdd3;
+            padding: 4px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .btn-del:hover { background: #ffe4e6; }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/auto-analyze">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map">Change Map</a>
+            <a href="/visualization">Swipe Explorer</a>
+            <a href="/reports">Reports</a>
+            <a href="/landowners" class="active">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" class="logout">Logout</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="card">
+            <h1>👥 Landowner &amp; Cadastral Registry</h1>
+            <p class="subtitle">Maintain ownership contact records to associate with observed satellite anomalies and municipal field verification.</p>
+            
+            <h2>Add New Landowner / Parcel Contact</h2>
+            <form method="POST" action="/landowners">
+                <div class="grid-3">
+                    <div>
+                        <label for="name">Owner / Entity Name*</label>
+                        <input type="text" id="name" name="name" required placeholder="e.g. Ramesh Sharma / GreenValley Ltd">
+                    </div>
+                    <div>
+                        <label for="contact">Contact Information</label>
+                        <input type="text" id="contact" name="contact" placeholder="Phone or Email">
+                    </div>
+                    <div>
+                        <label for="notes">Survey No. / Notes</label>
+                        <input type="text" id="notes" name="notes" placeholder="Survey No. 42/1, Sector 9">
+                    </div>
+                </div>
+                <button type="submit" class="btn-add">➕ Save Landowner</button>
+            </form>
+        </div>
+
+        <div class="card">
+            <h2>Registered Landowners &amp; Entities</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Owner / Entity Name</th>
+                        <th>Contact</th>
+                        <th>Survey Reference &amp; Notes</th>
+                        <th>Linked Reports</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for o in owners %}
+                    <tr>
+                        <td><strong>#{{ o.id }}</strong></td>
+                        <td><strong>{{ o.name }}</strong></td>
+                        <td>{{ o.contact or 'N/A' }}</td>
+                        <td>{{ o.notes or 'None' }}</td>
+                        <td>
+                            <span style="font-weight:600; color:#2563eb;">{{ o.report_count or 0 }} report(s)</span>
+                        </td>
+                        <td>
+                            <form action="/landowners/{{ o.id }}/delete" method="POST" onsubmit="return confirm('Remove this landowner?');" style="display:inline;">
+                                <button type="submit" class="btn-del">Delete</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="6" style="text-align:center; padding:30px; color:#64748b;">
+                            No landowners registered yet. Add one using the form above.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</body>
+</html>

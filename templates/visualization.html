@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Satellite Comparison Explorer - GeoView</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #f8fafc; min-height: 100vh; }
+        
+        .navbar {
+            background: rgba(15, 23, 42, 0.95);
+            padding: 14px 28px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        .navbar .brand { font-size: 20px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 12px; }
+        .nav-links a { color: #cbd5e1; text-decoration: none; font-size: 13.5px; font-weight: 500; padding: 6px 12px; border-radius: 6px; }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        
+        .toolbar {
+            max-width: 1200px;
+            margin: 20px auto 10px;
+            padding: 0 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 16px;
+        }
+        .selector-group { display: flex; align-items: center; gap: 10px; }
+        .selector-group label { font-size: 14px; color: #cbd5e1; font-weight: 600; }
+        select {
+            background: #1e293b;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 8px 14px;
+            border-radius: 6px;
+            font-size: 14px;
+            outline: none;
+        }
+        
+        .container { max-width: 1200px; margin: 10px auto 40px; padding: 0 20px; }
+        
+        /* Interactive Swipe Comparison Container */
+        .comparison-wrapper {
+            position: relative;
+            width: 100%;
+            height: 520px;
+            background: #000;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid #334155;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            user-select: none;
+        }
+        .image-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+        }
+        .image-before { z-index: 1; }
+        .image-after {
+            z-index: 2;
+            width: 50%;
+            border-right: 3px solid #38bdf8;
+            overflow: hidden;
+        }
+        .image-after-inner {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 1200px;
+            height: 520px;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+        }
+        
+        .slider-handle {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 44px;
+            height: 44px;
+            background: #38bdf8;
+            border: 3px solid white;
+            border-radius: 50%;
+            z-index: 10;
+            cursor: ew-resize;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            color: #0f172a;
+            font-size: 16px;
+        }
+        
+        .layer-badge {
+            position: absolute;
+            bottom: 16px;
+            padding: 6px 14px;
+            border-radius: 20px;
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid rgba(255,255,255,0.15);
+            font-size: 13px;
+            font-weight: 600;
+            z-index: 5;
+        }
+        .badge-before { right: 16px; color: #93c5fd; }
+        .badge-after { left: 16px; color: #6ee7b7; }
+        
+        .meta-strip {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 16px;
+            margin-top: 20px;
+        }
+        .meta-box {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 14px 18px;
+        }
+        .meta-label { font-size: 12px; color: #94a3b8; font-weight: 600; text-transform: uppercase; }
+        .meta-val { font-size: 16px; color: #f8fafc; font-weight: 700; margin-top: 4px; }
+        
+        .heatmap-section {
+            margin-top: 30px;
+            background: #1e293b;
+            border-radius: 12px;
+            padding: 24px;
+            border: 1px solid #334155;
+        }
+        .heatmap-section h2 { font-size: 18px; color: #60a5fa; margin-bottom: 12px; }
+        #heatMap { height: 350px; border-radius: 8px; overflow: hidden; }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/auto-analyze">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map">Change Map</a>
+            <a href="/visualization" class="active">Swipe Explorer</a>
+            <a href="/reports">Reports</a>
+            <a href="/landowners">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" style="color:#f87171;">Logout</a>
+        </div>
+    </nav>
+
+    <div class="toolbar">
+        <div>
+            <h1 style="font-size:22px; color:#f8fafc;">Interactive Multi-Temporal Comparison</h1>
+            <p style="font-size:13px; color:#94a3b8; margin-top:2px;">Drag the interactive swipe slider horizontally to inspect surface transitions between baseline and recent acquisitions.</p>
+        </div>
+        <div class="selector-group">
+            <label for="analysisSelect">Select Analysis Run:</label>
+            <select id="analysisSelect" onchange="switchAnalysis(this.value)">
+                {% for a in analyses %}
+                <option value="{{ a.id }}" data-before="/static_uploads/{{ a.before_filename }}" data-after="/static_uploads/{{ a.after_filename }}" data-area="{{ a.area_name or 'Analysis' }}" data-change="{{ a.change_value }}" data-alert="{{ a.alert }}">
+                    #{{ a.id }} - {{ a.area_name or 'Target Scene' }} ({{ a.change_value }} px)
+                </option>
+                {% else %}
+                <option value="">No analyses available</option>
+                {% endfor %}
+            </select>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- Interactive Swipe Comparison Slider -->
+        <div class="comparison-wrapper" id="compWrapper">
+            <div class="image-layer image-before" id="layerBefore"></div>
+            <div class="image-after" id="layerAfter">
+                <div class="image-after-inner" id="layerAfterInner"></div>
+            </div>
+            <div class="slider-handle" id="sliderHandle">&harr;</div>
+            <div class="layer-badge badge-after">AFTER (Recent Observation)</div>
+            <div class="layer-badge badge-before">BEFORE (Baseline Observation)</div>
+        </div>
+
+        <div class="meta-strip">
+            <div class="meta-box">
+                <div class="meta-label">Selected Target Area</div>
+                <div class="meta-val" id="metaArea">-</div>
+            </div>
+            <div class="meta-box">
+                <div class="meta-label">Observed Change Value</div>
+                <div class="meta-val" id="metaChange" style="color:#60a5fa;">-</div>
+            </div>
+            <div class="meta-box">
+                <div class="meta-label">System Classification</div>
+                <div class="meta-val" id="metaAlert">-</div>
+            </div>
+            <div class="meta-box">
+                <div class="meta-label">Actions</div>
+                <div style="margin-top:4px;">
+                    <a id="btnReport" href="#" target="_blank" style="color:#38bdf8; text-decoration:none; font-weight:600; font-size:14px;">📄 Open Formal Report &rarr;</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- Citizen Reports Spatial Heatmap -->
+        <div class="heatmap-section">
+            <h2>Spatial Distribution of Citizen Verification Reports</h2>
+            <div id="heatMap"></div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+    <script>
+        const wrapper = document.getElementById('compWrapper');
+        const layerBefore = document.getElementById('layerBefore');
+        const layerAfter = document.getElementById('layerAfter');
+        const layerAfterInner = document.getElementById('layerAfterInner');
+        const handle = document.getElementById('sliderHandle');
+        const select = document.getElementById('analysisSelect');
+
+        function switchAnalysis() {
+            const opt = select.selectedOptions[0];
+            if (!opt || !opt.dataset.before) return;
+            
+            const bUrl = opt.dataset.before;
+            const aUrl = opt.dataset.after;
+
+            layerBefore.style.backgroundImage = `url('${bUrl}')`;
+            layerAfterInner.style.backgroundImage = `url('${aUrl}')`;
+
+            document.getElementById('metaArea').textContent = opt.dataset.area;
+            document.getElementById('metaChange').textContent = Number(opt.dataset.change).toLocaleString() + ' pixels';
+            document.getElementById('metaAlert').textContent = opt.dataset.alert;
+            document.getElementById('btnReport').href = `/analysis/${opt.value}/report`;
+
+            updateSplit(0.5);
+        }
+
+        function updateSplit(pct) {
+            pct = Math.max(0.01, Math.min(0.99, pct));
+            layerAfter.style.width = (pct * 100) + '%';
+            handle.style.left = (pct * 100) + '%';
+            layerAfterInner.style.width = wrapper.offsetWidth + 'px';
+        }
+
+        let dragging = false;
+        wrapper.addEventListener('mousedown', () => dragging = true);
+        window.addEventListener('mouseup', () => dragging = false);
+        window.addEventListener('mousemove', e => {
+            if (!dragging) return;
+            const rect = wrapper.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            updateSplit(x / rect.width);
+        });
+
+        // Touch support
+        wrapper.addEventListener('touchstart', () => dragging = true);
+        window.addEventListener('touchend', () => dragging = false);
+        window.addEventListener('touchmove', e => {
+            if (!dragging) return;
+            const rect = wrapper.getBoundingClientRect();
+            const x = e.touches[0].clientX - rect.left;
+            updateSplit(x / rect.width);
+        });
+
+        window.addEventListener('resize', () => {
+            layerAfterInner.style.width = wrapper.offsetWidth + 'px';
+        });
+
+        switchAnalysis();
+
+        // Spatial Heatmap Initialization
+        const hMap = L.map('heatMap').setView([19.0760, 72.8777], 5);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(hMap);
+
+        fetch('/api/reports')
+            .then(r => r.json())
+            .then(points => {
+                if (points && points.length) {
+                    L.heatLayer(points, { radius: 25, blur: 15, maxZoom: 17 }).addTo(hMap);
+                    const bounds = points.map(p => [p[0], p[1]]);
+                    hMap.fitBounds(bounds, { padding: [40, 40] });
+                }
+            })
+            .catch(e => console.warn('Heatmap load:', e));
+    </script>
+</body>
+</html>

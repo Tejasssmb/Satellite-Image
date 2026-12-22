@@ -1,0 +1,16 @@
+services:
+  satellite-monitoring:
+    build: .
+    container_name: satellite_land_monitor
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      - SECRET_KEY=production-secret-key-change-me-in-production
+      - SENTINELHUB_CLIENT_ID=${SENTINELHUB_CLIENT_ID:-}
+      - SENTINELHUB_CLIENT_SECRET=${SENTINELHUB_CLIENT_SECRET:-}
+      - EARTH_ENGINE_PROJECT=${EARTH_ENGINE_PROJECT:-}
+    volumes:
+      - ./uploads:/app/uploads
+      - ./static_uploads:/app/static_uploads
+      - ./analysis.db:/app/analysis.db

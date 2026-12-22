@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Select Area on Map - GeoView</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-draw/dist/leaflet.draw.css">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f1f5f9; color: #1e293b; line-height: 1.5; }
+        
+        .navbar {
+            background: #0f172a;
+            color: white;
+            padding: 14px 28px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .navbar .brand { font-size: 20px; font-weight: 700; color: #60a5fa; text-decoration: none; }
+        .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .nav-links a { color: #cbd5e1; text-decoration: none; font-size: 13.5px; font-weight: 500; padding: 6px 12px; border-radius: 6px; }
+        .nav-links a:hover, .nav-links a.active { background: #1e293b; color: #60a5fa; }
+        .nav-links a.logout { color: #f87171; }
+        
+        .container { max-width: 1000px; margin: 28px auto; padding: 0 20px; }
+        .card { background: white; border-radius: 12px; padding: 28px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
+        
+        h1 { font-size: 22px; color: #0f172a; margin-bottom: 6px; }
+        .subtitle { font-size: 13.5px; color: #64748b; margin-bottom: 18px; }
+        
+        #map { height: 480px; border-radius: 8px; border: 1px solid #cbd5e1; }
+        
+        .action-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 18px;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        .coords-display { font-size: 13.5px; color: #2563eb; font-weight: 600; }
+        .btn-group { display: flex; gap: 10px; }
+        .btn { padding: 9px 18px; border-radius: 6px; font-size: 13.5px; font-weight: 600; cursor: pointer; text-decoration: none; border: none; }
+        .btn-primary { background: #2563eb; color: white; }
+        .btn-primary:hover { background: #1d4ed8; }
+        .btn-secondary { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+    </style>
+</head>
+<body>
+    <nav class="navbar">
+        <a href="/" class="brand">🛰️ GeoView | Land Monitoring</a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Dashboard</a>
+            <a href="/auto-analyze">Auto Analyze</a>
+            <a href="/upload">Manual Upload</a>
+            <a href="/map">Change Map</a>
+            <a href="/visualization">Swipe Explorer</a>
+            <a href="/reports">Reports</a>
+            <a href="/landowners">Landowners</a>
+            <a href="/profile">Profile</a>
+            <a href="/logout" class="logout">Logout</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="card">
+            <h1>📍 Geographical Area Bounding Selector</h1>
+            <p class="subtitle">Use the rectangle drawing tool on the toolbar to define your exact area of interest. You can save this area to your cache or launch an automatic Sentinel-2 change analysis.</p>
+            
+            <div id="map"></div>
+
+            <div class="action-bar">
+                <div class="coords-display" id="coordsText">Click the rectangle icon on the map toolbar to draw an area.</div>
+                <div class="btn-group">
+                    <button id="saveBtn" class="btn btn-secondary">💾 Save Area</button>
+                    <button id="analyzeBtn" class="btn btn-primary">🛰️ Launch Auto Analysis</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet-draw/dist/leaflet.draw.js"></script>
+    <script>
+        const map = L.map('map').setView([19.0760, 72.8777], 11);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors',
+            maxZoom: 19
+        }).addTo(map);
+
+        const drawnItems = new L.FeatureGroup();
+        map.addLayer(drawnItems);
+        let currentLayer = null;
+        let selectedBounds = null;
+
+        const drawControl = new L.Control.Draw({
+            draw: {
+                polygon: false,
+                polyline: false,
+                circle: false,
+                marker: false,
+                circlemarker: false,
+                rectangle: { shapeOptions: { color: '#2563eb' } }
+            },
+            edit: { featureGroup: drawnItems }
+        });
+        map.addControl(drawControl);
+
+        map.on(L.Draw.Event.CREATED, function(e) {
+            drawnItems.clearLayers();
+            currentLayer = e.layer;
+            drawnItems.addLayer(currentLayer);
+            selectedBounds = currentLayer.getBounds();
+            const sw = selectedBounds.getSouthWest();
+            const ne = selectedBounds.getNorthEast();
+            const centerLat = ((sw.lat + ne.lat) / 2).toFixed(5);
+            const centerLon = ((sw.lng + ne.lng) / 2).toFixed(5);
+            document.getElementById('coordsText').textContent = `✓ Selected: Center (${centerLat}, ${centerLon}) | SW: [${sw.lat.toFixed(4)}, ${sw.lng.toFixed(4)}] to NE: [${ne.lat.toFixed(4)}, ${ne.lng.toFixed(4)}]`;
+        });
+
+        document.getElementById('saveBtn').onclick = async function() {
+            if (!selectedBounds) {
+                alert('Please draw a bounding rectangle on the map first.');
+                return;
+            }
+            const res = await fetch('/api/save_area', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    sw: selectedBounds.getSouthWest(),
+                    ne: selectedBounds.getNorthEast()
+                })
+            });
+            const d = await res.json();
+            alert('Area saved to cache as: ' + d.area_name);
+        };
+
+        document.getElementById('analyzeBtn').onclick = function() {
+            if (!selectedBounds) {
+                alert('Please draw a bounding rectangle on the map first.');
+                return;
+            }
+            const sw = selectedBounds.getSouthWest();
+            const ne = selectedBounds.getNorthEast();
+            const centerLat = ((sw.lat + ne.lat) / 2).toFixed(5);
+            const centerLon = ((sw.lng + ne.lng) / 2).toFixed(5);
+            window.location.href = `/auto-analyze?lat=${centerLat}&lon=${centerLon}`;
+        };
+    </script>
+</body>
+</html>

@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Satellite Change Detection Report - Analysis #{{ analysis.id }}</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Times New Roman', Times, serif, 'Segoe UI', Tahoma, sans-serif; background: #eaedf2; color: #111827; padding: 30px; line-height: 1.6; }
+        
+        .report-page {
+            max-width: 900px;
+            margin: 0 auto;
+            background: white;
+            padding: 50px 60px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+            border-radius: 6px;
+        }
+        
+        .header {
+            border-bottom: 2px solid #1e3a8a;
+            padding-bottom: 20px;
+            margin-bottom: 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+        .header .title-block h1 {
+            font-size: 24px;
+            color: #1e3a8a;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 4px;
+        }
+        .header .title-block h2 {
+            font-size: 15px;
+            color: #4b5563;
+            font-weight: 500;
+        }
+        .header .ref-block {
+            text-align: right;
+            font-size: 13px;
+            color: #4b5563;
+        }
+        .header .ref-block strong { color: #1e3a8a; }
+        
+        .section-title {
+            font-size: 16px;
+            font-weight: 700;
+            color: #1e3a8a;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            border-bottom: 1px solid #e5e7eb;
+            padding-bottom: 6px;
+            margin: 25px 0 15px;
+        }
+        
+        .meta-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px 30px;
+            font-size: 14px;
+            margin-bottom: 25px;
+        }
+        .meta-item { display: flex; justify-content: space-between; border-bottom: 1px dotted #e5e7eb; padding-bottom: 4px; }
+        .meta-label { color: #4b5563; font-weight: 600; }
+        .meta-value { color: #111827; font-weight: 500; }
+        
+        .imagery-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .image-box {
+            border: 1px solid #d1d5db;
+            border-radius: 4px;
+            padding: 8px;
+            text-align: center;
+            background: #f9fafb;
+        }
+        .image-box img {
+            width: 100%;
+            height: 200px;
+            object-fit: contain;
+            background: #111827;
+            border-radius: 2px;
+            margin-bottom: 8px;
+        }
+        .image-caption { font-size: 12px; font-weight: 700; color: #374151; }
+        
+        .finding-banner {
+            background: #f0fdf4;
+            border: 1.5px solid #86efac;
+            padding: 16px;
+            border-radius: 6px;
+            margin: 20px 0;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        .finding-banner.alert-warning {
+            background: #fffbeb;
+            border-color: #fcd34d;
+        }
+        .finding-banner.alert-danger {
+            background: #fef2f2;
+            border-color: #fca5a5;
+        }
+        .finding-icon { font-size: 28px; }
+        .finding-text h3 { font-size: 16px; color: #111827; margin-bottom: 2px; }
+        .finding-text p { font-size: 13px; color: #4b5563; }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+            margin: 15px 0;
+        }
+        th, td { border: 1px solid #d1d5db; padding: 8px 12px; text-align: left; }
+        th { background: #f3f4f6; color: #1f2937; font-weight: 700; }
+        
+        .methodology-text {
+            font-size: 13px;
+            color: #374151;
+            text-align: justify;
+            margin-bottom: 12px;
+        }
+        
+        .disclaimer-text {
+            background: #f9fafb;
+            border: 1px solid #e5e7eb;
+            padding: 14px;
+            font-size: 12px;
+            color: #6b7280;
+            margin-top: 30px;
+            border-radius: 4px;
+            line-height: 1.5;
+        }
+        
+        .signatures {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 50px;
+            padding-top: 30px;
+            border-top: 1px solid #e5e7eb;
+        }
+        .sig-block { text-align: center; width: 200px; }
+        .sig-line { border-bottom: 1px solid #111827; height: 40px; margin-bottom: 8px; }
+        .sig-title { font-size: 12px; color: #4b5563; font-weight: 600; }
+        
+        .action-bar {
+            max-width: 900px;
+            margin: 0 auto 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .print-btn {
+            background: #1e3a8a;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .print-btn:hover { background: #1e40af; }
+        
+        @media print {
+            body { background: white; padding: 0; }
+            .report-page { box-shadow: none; padding: 20px; max-width: 100%; }
+            .action-bar { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="action-bar">
+        <a href="/dashboard" style="color:#1e3a8a; text-decoration:none; font-weight:600; font-size:14px;">&larr; Back to Dashboard</a>
+        <button onclick="window.print()" class="print-btn">🖨️ Print / Save as PDF</button>
+    </div>
+
+    <div class="report-page">
+        <div class="header">
+            <div class="title-block">
+                <h1>Satellite Change Detection Report</h1>
+                <h2>Final Year Project &bull; Land Monitoring System</h2>
+            </div>
+            <div class="ref-block">
+                <p>Report ID: <strong>GEO-{{ "%05d"|format(analysis.id) }}</strong></p>
+                <p>Generated: <strong>{{ analysis.timestamp }}</strong></p>
+                <p>Evaluator: <strong>{{ user.username if user else 'Authorized User' }}</strong></p>
+            </div>
+        </div>
+
+        <div class="section-title">1. Geographical & Target Scope</div>
+        <div class="meta-grid">
+            <div class="meta-item"><span class="meta-label">Location / Target Area:</span> <span class="meta-value">{{ analysis.area_name or 'Targeted Region' }}</span></div>
+            <div class="meta-item"><span class="meta-label">Coordinates (Lat, Lon):</span> <span class="meta-value">{{ "%.5f"|format(analysis.latitude) if analysis.latitude else 'N/A' }}, {{ "%.5f"|format(analysis.longitude) if analysis.longitude else 'N/A' }}</span></div>
+            <div class="meta-item"><span class="meta-label">Bounding Area Size:</span> <span class="meta-value">{% if analysis.geodesic_area_km2 %}{{ analysis.geodesic_area_km2 }} km² (WGS84 Geodesic Boundary){% else %}Geodesic calculation unavailable{% endif %}</span></div>
+            <div class="meta-item"><span class="meta-label">Analysis Pipeline:</span> <span class="meta-value">{{ analysis.model_name or 'Unknown / Not recorded' }} + Sentinel-2 SCL Cloud Screening</span></div>
+        </div>
+
+        <div class="section-title">2. Satellite Imagery Acquisition Metadata</div>
+        <div class="meta-grid">
+            <div class="meta-item"><span class="meta-label">Requested Period:</span> <span class="meta-value">{{ analysis.from_date or 'T1' }} &rarr; {{ analysis.to_date or 'T2' }}</span></div>
+            <div class="meta-item"><span class="meta-label">Actual Scene Acquisition:</span> <span class="meta-value">{{ analysis.before_scene_date or analysis.from_date or 'Recorded' }} &rarr; {{ analysis.after_scene_date or analysis.to_date or 'Recorded' }}</span></div>
+            <div class="meta-item"><span class="meta-label">Clear Pixel Coverage (Before):</span> <span class="meta-value">{{ analysis.before_clear_percent or 100 }}%</span></div>
+            <div class="meta-item"><span class="meta-label">Clear Pixel Coverage (After):</span> <span class="meta-value">{{ analysis.after_clear_percent or 100 }}%</span></div>
+            <div class="meta-item"><span class="meta-label">Native Sensor Resolution:</span> <span class="meta-value">10.0 m/pixel (Sentinel-2 MSI Level-2A B02, B03, B04)</span></div>
+            <div class="meta-item"><span class="meta-label">Processed Analysis Grid:</span> <span class="meta-value">512 &times; 512 pixels (Ground Resolution: ~{{ analysis.pixel_resolution_m or 4.35 }} m/pixel)</span></div>
+        </div>
+
+        <div class="section-title">3. Multi-Temporal Evidence Imagery</div>
+        <div class="imagery-grid">
+            <div class="image-box">
+                <img src="/static_uploads/{{ analysis.before_filename }}" alt="Before Scene">
+                <div class="image-caption">Before Image (T1: {{ analysis.before_scene_date or analysis.from_date or 'Baseline' }})</div>
+            </div>
+            <div class="image-box">
+                <img src="/static_uploads/{{ analysis.after_filename }}" alt="After Scene">
+                <div class="image-caption">After Image (T2: {{ analysis.after_scene_date or analysis.to_date or 'Recent' }})</div>
+            </div>
+            <div class="image-box">
+                {% if analysis.visualization_filename %}
+                <img src="/static_uploads/{{ analysis.visualization_filename }}" alt="Change Mask">
+                {% else %}
+                <div style="height:200px; background:#111; color:#fff; display:flex; align-items:center; justify-content:center; font-size:12px;">Overlay unavailable</div>
+                {% endif %}
+                <div class="image-caption">Detected Change Mask Overlay</div>
+            </div>
+        </div>
+
+        <div class="section-title">4. Quantitative Analysis Results</div>
+        <div class="finding-banner {% if analysis.change_value > 5000 %}alert-danger{% elif analysis.change_value > 1000 %}alert-warning{% endif %}">
+            <div class="finding-icon">
+                {% if analysis.change_value > 5000 %}⚠️{% elif analysis.change_value > 1000 %}🔍{% else %}✅{% endif %}
+            </div>
+            <div class="finding-text">
+                <h3>Classification: {{ analysis.alert }}</h3>
+                <p>Observed change magnitude of <strong>{{ analysis.change_value }} pixels</strong> ({{ "%.2f"|format((analysis.changed_ratio or 0) * 100) }}% of clear monitored surface{% if analysis.changed_ratio_total %}, {{ "%.2f"|format(analysis.changed_ratio_total * 100) }}% of total study grid{% endif %}{% if analysis.changed_area_km2 %} &bull; ~{{ analysis.changed_area_km2 }} km²{% endif %}).</p>
+            </div>
+        </div>
+
+        {% if analysis.boxes %}
+        <div class="section-title">5. Significant Changed Regions (Bounding Geometries)</div>
+        <p style="font-size:12px; color:#666; margin-bottom:8px;">Displaying largest {{ analysis.boxes[:6]|length }} detected clusters out of {{ analysis.boxes|length }} significant regions.</p>
+        <table>
+            <thead>
+                <tr>
+                    <th>Cluster</th>
+                    <th>Bounding Dimensions (px)</th>
+                    <th>Pixel Area</th>
+                    <th>Approximate Geographic Extent</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for b in analysis.boxes[:6] %}
+                <tr>
+                    <td>Region #{{ loop.index }}</td>
+                    <td>{{ b.w }} &times; {{ b.h }}</td>
+                    <td>{{ b.area_pixels }} px {% if b.area_m2 %}(~{{ b.area_m2 }} m²){% endif %}</td>
+                    <td>{{ b.tl_lat or 'N/A' }}, {{ b.tl_lon or 'N/A' }} to {{ b.br_lat or 'N/A' }}, {{ b.br_lon or 'N/A' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+
+        {% if analysis.geospatial_intelligence %}
+        {% set gi = analysis.geospatial_intelligence %}
+        {% set reg = gi.regulatory_compliance %}
+        {% set etio = gi.etiology_classification %}
+        {% set env = gi.environmental_weather.summary %}
+        {% set spec = gi.spectral_biophysical %}
+        
+        <div class="section-title">6. Multi-Factor Environmental Dynamics &amp; Statutory Compliance Audit</div>
+        <div class="finding-banner" style="background:#fffaf0; border-color:{{ reg.color_code }};">
+            <div class="finding-icon">⚖️</div>
+            <div class="finding-text">
+                <h3 style="color:{{ reg.color_code }};">Compliance Classification: {{ reg.category_name }} [{{ reg.risk_badge }}]</h3>
+                <p><strong>Primary Etiology:</strong> {{ etio.primary_etiology }} ({{ etio.regime_category }} &bull; EtiologyNet Confidence: {{ "%.1f"|format(etio.confidence_score * 100) }}%{% if etio.uncertainty_flag %} - <em>Advisory: Spectral Disparity / Field Ground-Truthing Recommended</em>{% endif %})</p>
+                <p><strong>Audit Rationale:</strong> {{ reg.rationale }}</p>
+                <p><strong>Governing Statute:</strong> {{ reg.applicable_statute }}</p>
+                <p><strong>Riparian Buffer Compliance:</strong> 
+                {% if reg.observed_setback_meters is not none and reg.statutory_buffer_meters is not none %}
+                    Statutory requirement: {{ reg.statutory_buffer_meters }}m &bull; Observed setback: {{ reg.observed_setback_meters }}m (Status: {{ reg.waterbody_compliance_status or 'Assessed' }})
+                {% else %}
+                    No verified water feature within analyzed radius &bull; Statutory buffer assessment: Not applicable (ground survey required)
+                {% endif %}
+                </p>
+                <p><strong>Recommended Action:</strong> {{ reg.recommended_action }}</p>
+            </div>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Factor Category</th>
+                    <th>Parameter &amp; Measured Value</th>
+                    <th>Climatological / Biophysical Context</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>Climate &amp; Weather</strong></td>
+                    <td>Mean Temp: {{ env.mean_temperature_c }}°C ({{ '+' if env.temperature_anomaly_c > 0 else '' }}{{ env.temperature_anomaly_c }}°C vs seasonal normal)</td>
+                    <td>
+                        {% if env.duration_days and env.duration_days > 365 %}
+                        Annualized Precip: {{ env.annualized_precipitation_mm }} mm/yr (Total: {{ env.total_precipitation_mm }} mm over {{ env.duration_days }} days &bull; Anomaly: {{ "%.1f"|format((env.precipitation_anomaly_ratio or 0) * 100) }}%)
+                        {% else %}
+                        Total Precip: {{ env.total_precipitation_mm }} mm (Norm: {{ env.expected_precipitation_mm }} mm &bull; Anomaly: {{ "%.1f"|format((env.precipitation_anomaly_ratio or 0) * 100) }}%)
+                        {% endif %}
+                        &bull; Source: {{ gi.environmental_weather.source_label or 'Open-Meteo ERA5' }}
+                    </td>
+                </tr>
+                <tr>
+                    <td><strong>Vegetation Dynamic</strong></td>
+                    <td>VARI Mean Delta: {{ spec.vegetation.delta_vari_mean }}</td>
+                    <td>Trend: {{ spec.vegetation.canopy_trend|upper }} (Greening: {{ spec.vegetation.greening_extent_pct }}% &bull; Browning: {{ spec.vegetation.browning_extent_pct }}%)</td>
+                </tr>
+                <tr>
+                    <td><strong>Hydrology &amp; Water</strong></td>
+                    <td>NDWI Delta: {{ spec.hydrology.delta_ndwi_mean }}</td>
+                    <td>Trend: {{ spec.hydrology.hydrological_trend|upper }} (Inundation: {{ spec.hydrology.water_expansion_pct }}%)</td>
+                </tr>
+                <tr>
+                    <td><strong>Impervious Built-up</strong></td>
+                    <td>New Impervious Extent: {{ spec.built_up.new_impervious_pct }}%</td>
+                    <td>Trend: {{ spec.built_up.urbanization_trend|upper }}</td>
+                </tr>
+            </tbody>
+        </table>
+        {% endif %}
+
+        {% if analysis.temporal and analysis.temporal.status == 'assessed' %}
+        <div class="section-title">7. Temporal Land-Cover Indicator (Dynamic World V1)</div>
+        <p class="methodology-text">
+            Long-term multi-seasonal land-cover probability evaluation indicates:
+            {% for p in analysis.temporal.patterns %}
+            <strong>&bull; {{ p.label }}</strong> {% if p.change_percentage_points %}({{ p.change_percentage_points }} pp shift){% endif %}<br>
+            {% endfor %}
+        </p>
+        {% endif %}
+
+        <div class="section-title">8. Methodology & Mathematical Foundation</div>
+        <p class="methodology-text">
+            Imagery was acquired from the European Space Agency Sentinel-2 constellation at 10-meter native spatial resolution across Band 4 (Red), Band 3 (Green), and Band 2 (Blue). Scenes were screened for cloud cover using Scene Classification Layer (SCL) masks. Co-registered images \(I_{t1}\) and \(I_{t2}\) were processed using Gaussian noise filtering followed by absolute pixel subtraction \(D(x, y) = |I_{t2}(x, y) - I_{t1}(x, y)|\). Morphological opening removed isolated spectral variations. Connected contour extraction was performed on thresholded binary masks to establish region bounding polygons.
+        </p>
+
+        <div class="disclaimer-text">
+            <strong>Legal Notice & Assessment Scope:</strong> This document serves solely as an engineering assessment of observed surface reflectance differences. Remote sensing techniques detect physical alterations but cannot evaluate zoning legality, construction permits, cadastral ownership, or compliance with local town planning regulations. This report should be verified through ground-truthed field inspection and official municipality cadastral registries.
+        </div>
+
+        <div class="signatures">
+            <div class="sig-block">
+                <div class="sig-line"></div>
+                <div class="sig-title">Project Student Engineer</div>
+            </div>
+            <div class="sig-block">
+                <div class="sig-line"></div>
+                <div class="sig-title">Internal Faculty Guide</div>
+            </div>
+            <div class="sig-block">
+                <div class="sig-line"></div>
+                <div class="sig-title">External Viva Examiner</div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

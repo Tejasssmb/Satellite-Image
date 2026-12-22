@@ -1,0 +1,47 @@
+{
+    "dataset_name": "LEVIR-CD (Cropped 256x256)",
+    "source": "Hugging Face / Beihang University LEVIR Remote Sensing Lab",
+    "official_url": "https://huggingface.co/datasets/ericyu/LEVIRCD_Cropped_256",
+    "license": "Creative Commons Attribution 4.0 International (CC-BY 4.0)",
+    "resolution": "256x256",
+    "channels": 3,
+    "ground_truth_format": "Binary mask (0: Unchanged, 255: Changed Building / Urban Construction)",
+    "splits": {
+        "train": {
+            "split": "train",
+            "samples": 600,
+            "rejected": 0,
+            "change_pixels": 3865325,
+            "unchanged_pixels": 35456275,
+            "change_ratio": 0.0983
+        },
+        "val": {
+            "split": "val",
+            "samples": 150,
+            "rejected": 0,
+            "change_pixels": 950489,
+            "unchanged_pixels": 8879911,
+            "change_ratio": 0.0967
+        },
+        "test": {
+            "split": "test",
+            "samples": 150,
+            "rejected": 0,
+            "change_pixels": 874752,
+            "unchanged_pixels": 8955648,
+            "change_ratio": 0.089
+        }
+    },
+    "total_training_samples": 600,
+    "total_val_samples": 150,
+    "total_test_samples": 150,
+    "total_samples": 900,
+    "preprocessing_operations": [
+        "RGB 3-channel standardization",
+        "Binary ground-truth thresholding (>127 -> 255)",
+        "Data augmentation: Random Horizontal/Vertical Flips",
+        "Data augmentation: Random 90/180/270 degree rotation",
+        "Normalization to ImageNet mean and std"
+    ],
+    "selection_reason": "LEVIR-CD is the foremost benchmark dataset for satellite image change detection. It captures genuine high-resolution temporal pairs with building construction, urban development, and land-use transformation across multiple geographical regions and seasons."
+}
