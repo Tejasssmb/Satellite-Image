@@ -64,15 +64,23 @@ def generate_area_intelligence(
         weather_intel = future_weather.result()
         zoning_intel = future_zoning.result()
 
-    # 5. Enrich Anomaly Boxes with Spatial Proximity & Coordinates
-    enriched_boxes = assess_anomaly_cluster_compliance(anomaly_boxes, lat, lon, area_size=area_size)
+    # 5. Enrich Anomaly Boxes with Spatial Proximity & Coordinates (reuses already-fetched water features)
+    enriched_boxes = assess_anomaly_cluster_compliance(
+        anomaly_boxes, lat, lon, area_size=area_size,
+        prefetched_zoning=zoning_intel
+    )
 
     # 6. Deep Learning Change Etiology Classification (EtiologyNet)
+    duration_days = (
+        weather_intel.get("summary", {}).get("duration_days")
+        or 180
+    )
     etiology_intel = predict_change_etiology(
         change_magnitude=change_magnitude,
         spectral_metrics=spectral_intel,
         climate_summary=weather_intel,
-        spatial_zoning=zoning_intel
+        spatial_zoning=zoning_intel,
+        duration_days=int(duration_days)
     )
 
     # 7. Regulatory Compliance & Legality Risk Assessment
@@ -94,13 +102,16 @@ def generate_area_intelligence(
         weather_summary=weather_intel
     )
 
+    # Remove internal transient cache key before JSON persistence
+    zoning_intel_clean = {k: v for k, v in zoning_intel.items() if k != "_water_features_cache"}
+
     return {
         "status": "success",
         "coordinates": {"latitude": lat, "longitude": lon, "area_size_deg": area_size},
         "observation_window": {"from_date": from_date, "to_date": to_date},
         "environmental_weather": weather_intel,
         "spectral_biophysical": spectral_intel,
-        "spatial_zoning": zoning_intel,
+        "spatial_zoning": zoning_intel_clean,
         "enriched_anomaly_boxes": enriched_boxes,
         "etiology_classification": etiology_intel,
         "regulatory_compliance": compliance_intel,

@@ -858,23 +858,33 @@
 
                 currentJobId = startData.job_id;
 
-                // Start polling status
+                // Start polling status (guarded against overlapping requests and transient failures)
                 if (pollTimer) clearInterval(pollTimer);
+                let isPolling = false;
+                let consecutivePollErrors = 0;
+                const MAX_POLL_ERRORS = 8;
+
                 pollTimer = setInterval(async () => {
+                    if (isPolling) return;
+                    isPolling = true;
                     try {
-                        const jobRes = await fetch(`/api/analysis/job/${currentJobId}`);
+                        const jobRes = await fetch(`/api/analysis/job/${currentJobId}`, { cache: 'no-store' });
                         if (!jobRes.ok) {
-                            throw new Error('Analysis job status query failed.');
+                            throw new Error(`Status check returned HTTP ${jobRes.status}`);
                         }
                         const job = await jobRes.json();
+                        consecutivePollErrors = 0;
 
-                        // Update progress UI
+                        // Update progress UI strictly from backend-reported state
                         const pct = Math.min(100, Math.max(5, job.progress || 5));
                         progressPercent.innerText = pct + '%';
                         progressBar.style.width = pct + '%';
                         progressStageTitle.innerText = job.stage || 'Processing...';
                         progressStageDesc.innerText = job.message || '';
                         progressStageBadge.innerText = `Stage ${job.stage_index || 1} / 10`;
+                        if (typeof job.elapsed_seconds === 'number') {
+                            progressTimer.innerText = formatElapsed(Math.floor(job.elapsed_seconds));
+                        }
                         renderChecklist(job.stage_index || 1);
 
                         if (job.status === 'completed') {
@@ -887,7 +897,10 @@
                             progressBar.style.width = '100%';
                             progressBar.style.background = '#10b981';
                             progressStageTitle.innerText = 'Analysis Completed & Verified';
-                            progressStageDesc.innerText = 'All scientific milestones computed and verified successfully.';
+                            const totalS = job.result && job.result.stage_timings ? job.result.stage_timings.total_seconds : job.elapsed_seconds;
+                            progressStageDesc.innerText = totalS
+                                ? `All scientific milestones computed and verified in ${Number(totalS).toFixed(2)}s.`
+                                : 'All scientific milestones computed and verified successfully.';
                             renderChecklist(10);
                             submitBtn.disabled = false;
                             submitBtn.innerText = '🛰️ Fetch & Analyze Satellite Imagery';
@@ -924,9 +937,26 @@
                             submitBtn.innerText = '🛰️ Fetch & Analyze Satellite Imagery';
                         }
                     } catch (pollErr) {
+                        consecutivePollErrors += 1;
                         console.error('Job polling error:', pollErr);
+                        if (consecutivePollErrors >= 3) {
+                            progressStageDesc.innerText = `Temporary status-check delay (${consecutivePollErrors}/${MAX_POLL_ERRORS}): ${pollErr.message}`;
+                        }
+                        if (consecutivePollErrors >= MAX_POLL_ERRORS) {
+                            clearInterval(pollTimer);
+                            clearInterval(elapsedTimer);
+                            pollTimer = null;
+                            elapsedTimer = null;
+                            progressBar.style.background = '#ef4444';
+                            progressStageTitle.innerText = 'Connection Lost / Timed Out';
+                            progressStageDesc.innerText = 'Unable to retrieve live progress from the server. Please verify the Flask server is running and retry.';
+                            submitBtn.disabled = false;
+                            submitBtn.innerText = '🛰️ Fetch & Analyze Satellite Imagery';
+                        }
+                    } finally {
+                        isPolling = false;
                     }
-                }, 350);
+                }, 400);
 
             } catch (err) {
                 if (elapsedTimer) clearInterval(elapsedTimer);

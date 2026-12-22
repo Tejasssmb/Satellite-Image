@@ -26,6 +26,8 @@ import glob
 import shutil
 import re
 import math
+import hashlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, List, Optional, Tuple
 
 from ml.blur_detector import evaluate_image_quality, compute_laplacian_variance
@@ -493,12 +495,7 @@ def find_local_cached_scene(lat, lon, date_str, output_path, area_name=""):
         c_base = os.path.basename(c_path)
         c_base_lower = c_base.lower()
 
-        # Verify readability and dimension
-        img = cv2.imread(c_path)
-        if img is None or img.shape[0] < 128 or img.shape[1] < 128:
-            continue
-
-        # Geographic proximity
+        # Filter by geographic proximity & filename tokens BEFORE expensive cv2.imread()
         c_coords = db_file_coords.get(c_base_lower)
         geo_dist = None
         if c_coords and lat is not None and lon is not None:
@@ -515,7 +512,6 @@ def find_local_cached_scene(lat, lon, date_str, output_path, area_name=""):
             is_geo_match = True
 
         if not is_geo_match and (lat is not None or area_tokens):
-            # Candidate does not represent the requested geographical location
             continue
 
         # Extract date from candidate filename
@@ -524,22 +520,17 @@ def find_local_cached_scene(lat, lon, date_str, output_path, area_name=""):
             try:
                 c_date = datetime.strptime(date_match.group(1), "%Y-%m-%d").date()
                 if c_date < datetime(2015, 6, 23).date():
-                    # Sentinel-2 was launched June 23, 2015; pre-2015 filenames cannot be authentic Sentinel-2 scenes
                     continue
             except ValueError:
                 c_date = None
         else:
             c_date = None
 
-        # Score date proximity
-        # Sentinel-2 Level-2A mission was launched in June 2015.
         if req_date < datetime(2015, 6, 23).date():
-            # For pre-Sentinel-2 dates, pick the earliest available Sentinel-2 baseline for this area
             date_diff = abs((c_date - datetime(2016, 1, 1).date()).days) if c_date else 9999
         else:
             date_diff = abs((c_date - req_date).days) if c_date else 5000
 
-        # Match temporal role: prefer before_ for before scenes, and after_ for after scenes
         is_target_before = os.path.basename(output_path).startswith("before_")
         is_target_after = os.path.basename(output_path).startswith("after_")
         role_penalty = 0.0
@@ -549,14 +540,26 @@ def find_local_cached_scene(lat, lon, date_str, output_path, area_name=""):
             role_penalty = 5.0
 
         geo_score = (geo_dist if geo_dist is not None else (1.0 / (len(common_tokens) + 1))) + role_penalty
-        scored_candidates.append((geo_score, date_diff, c_path, c_date, img))
+        scored_candidates.append((geo_score, date_diff, c_path, c_date))
 
     if not scored_candidates:
         return None
 
-    # Sort best geographic match first, then closest date
+    # Sort best match first, then decode ONLY the top valid candidate image
     scored_candidates.sort(key=lambda x: (x[0], x[1]))
-    best_geo, best_date_diff, selected_path, matched_date, best_img = scored_candidates[0]
+    selected_path = None
+    matched_date = None
+    best_img = None
+    for _, _, c_path, c_date in scored_candidates[:10]:
+        img = cv2.imread(c_path)
+        if img is not None and img.shape[0] >= 128 and img.shape[1] >= 128:
+            selected_path = c_path
+            matched_date = c_date
+            best_img = img
+            break
+
+    if best_img is None:
+        return None
 
     # Standardize image to canonical 512x512
     if best_img.shape[:2] != (512, 512):
@@ -579,103 +582,279 @@ def find_local_cached_scene(lat, lon, date_str, output_path, area_name=""):
     }
 
 
-# Fast in-memory cache for satellite scenes to avoid redundant network STAC queries
+# Fast in-memory & persistent disk caches for satellite scenes (thread-safe)
+SCENE_CACHE_DIR = os.path.join(UPLOAD_FOLDER, "scene_cache")
+os.makedirs(SCENE_CACHE_DIR, exist_ok=True)
 SCENE_METADATA_CACHE: Dict[Tuple[float, float, str, float], Dict[str, Any]] = {}
+_SCENE_CACHE_LOCK = threading.Lock()
+_STAC_SEARCH_CACHE: Dict[Tuple[float, float, str, str, float], Tuple[float, List[Dict[str, Any]]]] = {}
+_STAC_SEARCH_TTL_S = 6 * 3600  # 6 hours
+
+# Shared pooled HTTP session for TCP/TLS keep-alive across API calls
+_SAT_HTTP_SESSION = requests.Session()
+
+# Thread-safe Sentinel Hub OAuth token cache with failure circuit-breaker
+_SH_AUTH_LOCK = threading.Lock()
+_SH_TOKEN_STATE: Dict[str, Any] = {
+    "access_token": None,
+    "expires_at": 0.0,
+    "cooldown_until": 0.0,
+    "last_error": None,
+}
+
+# Tuned GDAL/Rasterio HTTP environment for fast remote COG window reads
+_GDAL_COG_ENV = {
+    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+    "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif,.tiff",
+    "GDAL_HTTP_CONNECTTIMEOUT": 5,
+    "GDAL_HTTP_TIMEOUT": 12,
+    "GDAL_HTTP_MAX_RETRY": 1,
+    "GDAL_HTTP_RETRY_DELAY": 1,
+    "VSI_CACHE": True,
+    "VSI_CACHE_SIZE": 50000000,
+    "GDAL_CACHEMAX": 128,
+    "CPL_VSIL_CURL_CHUNK_SIZE": 65536,
+}
 
 
-def fetch_satellite_image(lat, lon, date_str, output_path, area_size=0.01, area_name=""):
-    """Download Sentinel-2 scene with cloud screening and graceful local fallback."""
-    cache_key = (round(lat, 4), round(lon, 4), str(date_str), round(area_size, 4))
-    if cache_key in SCENE_METADATA_CACHE and os.path.isfile(output_path) and os.path.getsize(output_path) > 1000:
-        return dict(SCENE_METADATA_CACHE[cache_key])
+def _scene_disk_paths(cache_key: Tuple[float, float, str, float]) -> Tuple[str, str, str]:
+    raw = f"{cache_key[0]:.4f}_{cache_key[1]:.4f}_{cache_key[2]}_{cache_key[3]:.4f}"
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+    base = os.path.join(SCENE_CACHE_DIR, f"s2_{digest}")
+    return f"{base}.png", f"{base}_mask.png", f"{base}.json"
 
+
+def _load_scene_from_disk_cache(cache_key: Tuple[float, float, str, float], output_path: str) -> Optional[Dict[str, Any]]:
+    img_p, mask_p, meta_p = _scene_disk_paths(cache_key)
+    if not (os.path.isfile(img_p) and os.path.isfile(meta_p)):
+        return None
     try:
-        requested_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-    except ValueError:
-        requested_date = datetime.now().date()
-        
-    start_date = requested_date - timedelta(days=14)
-    end_date = requested_date + timedelta(days=14)
-    bbox = [lon - area_size, lat - area_size, lon + area_size, lat + area_size]
+        if os.path.getsize(img_p) < 2000:
+            return None
+        with open(meta_p, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+        # Skip persisting/reusing local fallback entries as canonical satellite downloads
+        if str(meta.get("source", "")).startswith("Local Sentinel-2 Cache"):
+            return None
+        # Validate image readability before reuse
+        if cv2.imread(img_p) is None:
+            return None
+        mask_arr = None
+        if os.path.isfile(mask_p):
+            mask_arr = cv2.imread(mask_p, cv2.IMREAD_GRAYSCALE)
+        if os.path.abspath(img_p) != os.path.abspath(output_path):
+            shutil.copy2(img_p, output_path)
+        meta["clear_mask"] = mask_arr
+        meta["cache_hit"] = "disk"
+        return meta
+    except Exception:
+        return None
 
-    # 1. Primary: Sentinel Hub Process API
-    if SENTINELHUB_CLIENT_ID and SENTINELHUB_CLIENT_SECRET:
+
+def _save_scene_to_disk_cache(cache_key: Tuple[float, float, str, float], output_path: str, res: Dict[str, Any]) -> None:
+    if not res or str(res.get("source", "")).startswith("Local Sentinel-2 Cache"):
+        return
+    try:
+        img_p, mask_p, meta_p = _scene_disk_paths(cache_key)
+        if os.path.isfile(output_path) and os.path.getsize(output_path) >= 2000:
+            if os.path.abspath(output_path) != os.path.abspath(img_p):
+                shutil.copy2(output_path, img_p)
+        mask_arr = res.get("clear_mask")
+        if mask_arr is not None:
+            cv2.imwrite(mask_p, mask_arr)
+        meta_copy = {k: v for k, v in res.items() if k not in ("clear_mask", "cache_hit")}
+        with open(meta_p, "w", encoding="utf-8") as f:
+            json.dump(meta_copy, f)
+    except Exception as e:
+        print(f"[SceneCache] Save note: {e}")
+
+
+def _get_sentinelhub_token() -> Optional[str]:
+    """Return a cached Sentinel Hub OAuth token, honoring auth-failure cooldown."""
+    if not (SENTINELHUB_CLIENT_ID and SENTINELHUB_CLIENT_SECRET):
+        return None
+    now = time.time()
+    with _SH_AUTH_LOCK:
+        if _SH_TOKEN_STATE["access_token"] and now < _SH_TOKEN_STATE["expires_at"]:
+            return _SH_TOKEN_STATE["access_token"]
+        if now < _SH_TOKEN_STATE["cooldown_until"]:
+            return None
         try:
-            token_response = requests.post(
+            token_response = _SAT_HTTP_SESSION.post(
                 "https://services.sentinel-hub.com/oauth/token",
                 data={
                     "grant_type": "client_credentials",
                     "client_id": SENTINELHUB_CLIENT_ID,
                     "client_secret": SENTINELHUB_CLIENT_SECRET
                 },
-                timeout=5
+                timeout=(3, 5)
             )
             if token_response.ok:
-                access_token = token_response.json().get("access_token")
-                evalscript = """
-                //VERSION=3
-                function setup() {
-                  return { input: ["B04", "B03", "B02"], output: { bands: 3 } };
-                }
-                function evaluatePixel(sample) { 
-                  return [sample.B04 * 2.5, sample.B03 * 2.5, sample.B02 * 2.5]; 
-                }
-                """
-                payload = {
-                    "input": {
-                        "bounds": {"bbox": bbox},
-                        "data": [{
-                            "type": "sentinel-2-l2a",
-                            "dataFilter": {
-                                "timeRange": {"from": f"{start_date}T00:00:00Z", "to": f"{end_date}T23:59:59Z"},
-                                "maxCloudCoverage": 80,
-                                "mosaickingOrder": "leastCC"
-                            }
-                        }]
-                    },
-                    "output": {"width": 512, "height": 512, "responses": [{"identifier": "default", "format": {"type": "image/png"}}]},
-                    "evalscript": evalscript
-                }
-                process_resp = requests.post(
-                    "https://services.sentinel-hub.com/api/v1/process",
-                    headers={"Authorization": f"Bearer {access_token}"},
-                    json=payload,
-                    timeout=10
-                )
-                if process_resp.ok and len(process_resp.content) > 1000:
-                    with open(output_path, "wb") as f:
-                        f.write(process_resp.content)
-                    img = cv2.imread(output_path)
-                    if img is not None:
-                        c_mask, c_stats = detect_rgb_spectral_clouds(img)
-                        quality_info = evaluate_image_quality(img)
-                        res = {
-                            "date": requested_date.isoformat(),
-                            "cloud_cover": c_stats["cloud_cover"],
-                            "shadow_cover": c_stats.get("shadow_cover", 0.0),
-                            "area_clear_percent": c_stats["clear_percent"],
-                            "cloud_warning": c_stats.get("warning"),
-                            "clear_mask": c_mask,
-                            "quality": quality_info,
-                            "source": "Sentinel Hub (Sentinel-2 L2A)"
+                payload = token_response.json()
+                token = payload.get("access_token")
+                expires_in = float(payload.get("expires_in", 3600))
+                if token:
+                    _SH_TOKEN_STATE["access_token"] = token
+                    _SH_TOKEN_STATE["expires_at"] = now + max(60.0, expires_in - 60.0)
+                    _SH_TOKEN_STATE["cooldown_until"] = 0.0
+                    _SH_TOKEN_STATE["last_error"] = None
+                    return token
+            # Auth rejected (e.g., 401/403): apply 5-min cooldown so every analysis doesn't stall
+            cooldown = 300.0 if token_response.status_code in (401, 403) else 60.0
+            _SH_TOKEN_STATE["access_token"] = None
+            _SH_TOKEN_STATE["cooldown_until"] = now + cooldown
+            _SH_TOKEN_STATE["last_error"] = f"HTTP {token_response.status_code}"
+            print(f"[SentinelHub] OAuth HTTP {token_response.status_code}; skipping Sentinel Hub for {int(cooldown)}s and using AWS STAC fallback.")
+        except Exception as err:
+            _SH_TOKEN_STATE["access_token"] = None
+            _SH_TOKEN_STATE["cooldown_until"] = now + 60.0
+            _SH_TOKEN_STATE["last_error"] = str(err)
+            print(f"[SentinelHub] OAuth error ({type(err).__name__}); cooling down 60s.")
+    return None
+
+
+def _read_cog_scl(scl_url: str, bbox: List[float]) -> np.ndarray:
+    with rasterio.Env(**_GDAL_COG_ENV):
+        with rasterio.open(scl_url) as src_scl:
+            scl_bounds = transform_bounds("EPSG:4326", src_scl.crs, *bbox, densify_pts=21)
+            win_scl = from_bounds(*scl_bounds, transform=src_scl.transform)
+            return src_scl.read(
+                1, out_shape=(512, 512), window=win_scl, boundless=True, fill_value=0,
+                resampling=rasterio.enums.Resampling.nearest
+            )
+
+
+def _read_cog_visual(visual_url: str, bbox: List[float]) -> np.ndarray:
+    with rasterio.Env(**_GDAL_COG_ENV):
+        with rasterio.open(visual_url) as src:
+            src_bounds = transform_bounds("EPSG:4326", src.crs, *bbox, densify_pts=21)
+            win = from_bounds(*src_bounds, transform=src.transform)
+            return src.read(
+                out_shape=(3, 512, 512), window=win, boundless=True, fill_value=0,
+                resampling=rasterio.enums.Resampling.bilinear
+            )
+
+
+def fetch_satellite_image(lat, lon, date_str, output_path, area_size=0.01, area_name="", use_cache=True):
+    """Download Sentinel-2 scene with token reuse, persistent caching, tuned COG reads, and local fallback."""
+    cache_key = (round(lat, 4), round(lon, 4), str(date_str), round(area_size, 4))
+    if use_cache:
+        with _SCENE_CACHE_LOCK:
+            mem_hit = SCENE_METADATA_CACHE.get(cache_key)
+        if mem_hit is not None:
+            img_p, _, _ = _scene_disk_paths(cache_key)
+            src_file = output_path if (os.path.isfile(output_path) and os.path.getsize(output_path) > 1000) else (
+                img_p if (os.path.isfile(img_p) and os.path.getsize(img_p) > 1000) else None
+            )
+            if src_file is not None:
+                if os.path.abspath(src_file) != os.path.abspath(output_path):
+                    shutil.copy2(src_file, output_path)
+                res_hit = dict(mem_hit)
+                res_hit["cache_hit"] = "memory"
+                return res_hit
+
+        disk_hit = _load_scene_from_disk_cache(cache_key, output_path)
+        if disk_hit is not None:
+            with _SCENE_CACHE_LOCK:
+                SCENE_METADATA_CACHE[cache_key] = disk_hit
+            return dict(disk_hit)
+
+    try:
+        requested_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+    except ValueError:
+        requested_date = datetime.now().date()
+
+    start_date = requested_date - timedelta(days=14)
+    end_date = requested_date + timedelta(days=14)
+    bbox = [lon - area_size, lat - area_size, lon + area_size, lat + area_size]
+
+    # 1. Primary: Sentinel Hub Process API (with cached OAuth token & cooldown)
+    access_token = _get_sentinelhub_token()
+    if access_token:
+        try:
+            evalscript = """
+            //VERSION=3
+            function setup() {
+              return { input: ["B04", "B03", "B02"], output: { bands: 3 } };
+            }
+            function evaluatePixel(sample) { 
+              return [sample.B04 * 2.5, sample.B03 * 2.5, sample.B02 * 2.5]; 
+            }
+            """
+            payload = {
+                "input": {
+                    "bounds": {"bbox": bbox},
+                    "data": [{
+                        "type": "sentinel-2-l2a",
+                        "dataFilter": {
+                            "timeRange": {"from": f"{start_date}T00:00:00Z", "to": f"{end_date}T23:59:59Z"},
+                            "maxCloudCoverage": 80,
+                            "mosaickingOrder": "leastCC"
                         }
+                    }]
+                },
+                "output": {"width": 512, "height": 512, "responses": [{"identifier": "default", "format": {"type": "image/png"}}]},
+                "evalscript": evalscript
+            }
+            process_resp = _SAT_HTTP_SESSION.post(
+                "https://services.sentinel-hub.com/api/v1/process",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json=payload,
+                timeout=(4, 10)
+            )
+            if process_resp.ok and len(process_resp.content) > 1000:
+                with open(output_path, "wb") as f:
+                    f.write(process_resp.content)
+                img = cv2.imread(output_path)
+                if img is not None:
+                    c_mask, c_stats = detect_rgb_spectral_clouds(img)
+                    quality_info = evaluate_image_quality(img)
+                    res = {
+                        "date": requested_date.isoformat(),
+                        "cloud_cover": c_stats["cloud_cover"],
+                        "shadow_cover": c_stats.get("shadow_cover", 0.0),
+                        "area_clear_percent": c_stats["clear_percent"],
+                        "cloud_warning": c_stats.get("warning"),
+                        "clear_mask": c_mask,
+                        "quality": quality_info,
+                        "source": "Sentinel Hub (Sentinel-2 L2A)",
+                        "cache_hit": "miss"
+                    }
+                    _save_scene_to_disk_cache(cache_key, output_path, res)
+                    with _SCENE_CACHE_LOCK:
                         SCENE_METADATA_CACHE[cache_key] = res
-                        return res
+                    return res
+            elif process_resp.status_code in (401, 403):
+                with _SH_AUTH_LOCK:
+                    _SH_TOKEN_STATE["access_token"] = None
+                    _SH_TOKEN_STATE["cooldown_until"] = time.time() + 300.0
         except Exception as err:
             print(f"Sentinel Hub attempt note: {err}")
 
-    # 2. Public Fallback: AWS Element84 STAC + Rasterio
+    # 2. Public Fallback: AWS Element84 STAC + Tuned/Parallel Rasterio COG reads
     try:
-        search_url = "https://earth-search.aws.element84.com/v1/search"
-        search_payload = {
-            "collections": ["sentinel-2-l2a"],
-            "datetime": f"{start_date}T00:00:00Z/{end_date}T23:59:59Z",
-            "bbox": bbox,
-            "limit": 10
-        }
-        search_response = requests.post(search_url, json=search_payload, timeout=6)
-        if search_response.ok:
-            features = search_response.json().get("features", [])
+        search_key = (round(lat, 3), round(lon, 3), start_date.isoformat(), end_date.isoformat(), round(area_size, 3))
+        features = None
+        now = time.time()
+        with _SCENE_CACHE_LOCK:
+            cached_search = _STAC_SEARCH_CACHE.get(search_key)
+        if cached_search and (now - cached_search[0]) < _STAC_SEARCH_TTL_S:
+            features = cached_search[1]
+        else:
+            search_url = "https://earth-search.aws.element84.com/v1/search"
+            search_payload = {
+                "collections": ["sentinel-2-l2a"],
+                "datetime": f"{start_date}T00:00:00Z/{end_date}T23:59:59Z",
+                "bbox": bbox,
+                "limit": 10
+            }
+            search_response = _SAT_HTTP_SESSION.post(search_url, json=search_payload, timeout=(3, 6))
+            if search_response.ok:
+                features = search_response.json().get("features", [])
+                with _SCENE_CACHE_LOCK:
+                    _STAC_SEARCH_CACHE[search_key] = (now, features)
+
+        if features:
             dated_features = []
             for feat in features:
                 props = feat.get("properties", {})
@@ -686,33 +865,39 @@ def fetch_satellite_image(lat, lon, date_str, output_path, area_size=0.01, area_
                     acq_date = datetime.fromisoformat(dt_str.replace("Z", "+00:00")).date()
                 except ValueError:
                     continue
-                cloud = props.get("eo:cloud_cover", 100)
+                cloud = float(props.get("eo:cloud_cover", 100))
+                # Prioritize low-cloud scenes close to the target date
                 dated_features.append((abs((acq_date - requested_date).days), cloud, feat, acq_date, cloud))
 
-            dated_features.sort(key=lambda x: (x[0], x[1]))
+            dated_features.sort(key=lambda x: (x[0] + (15 if x[1] > 60 else 0), x[1]))
             for _, _, feat, acq_date, cloud_cover in dated_features[:3]:
                 assets = feat.get("assets", {})
                 visual_url = assets.get("visual", {}).get("href")
                 scl_url = (assets.get("scl") or assets.get("SCL") or {}).get("href")
                 if not visual_url or not scl_url:
                     continue
-                with rasterio.open(visual_url) as src:
-                    src_bounds = transform_bounds("EPSG:4326", src.crs, *bbox, densify_pts=21)
-                    win = from_bounds(*src_bounds, transform=src.transform)
-                    data = src.read(out_shape=(3, 512, 512), window=win, boundless=True, fill_value=0,
-                                    resampling=rasterio.enums.Resampling.bilinear)
-                with rasterio.open(scl_url) as src_scl:
-                    scl_bounds = transform_bounds("EPSG:4326", src_scl.crs, *bbox, densify_pts=21)
-                    win_scl = from_bounds(*scl_bounds, transform=src_scl.transform)
-                    scl = src_scl.read(1, out_shape=(512, 512), window=win_scl, boundless=True, fill_value=0,
-                                       resampling=rasterio.enums.Resampling.nearest)
-                
-                # SCL classes decoding using cloud screening module
-                clear_mask, scl_stats = decode_scl_cloud_mask(scl)
-                clear_pct = scl_stats["clear_percent"]
-                if clear_pct < 40.0:
-                    continue
-                
+
+                if cloud_cover <= 35.0:
+                    # Low scene cloud cover: download SCL and Visual COGs in parallel (~2x faster)
+                    with ThreadPoolExecutor(max_workers=2) as cog_exec:
+                        f_scl = cog_exec.submit(_read_cog_scl, scl_url, bbox)
+                        f_vis = cog_exec.submit(_read_cog_visual, visual_url, bbox)
+                        scl = f_scl.result()
+                        clear_mask, scl_stats = decode_scl_cloud_mask(scl)
+                        clear_pct = scl_stats["clear_percent"]
+                        if clear_pct < 40.0:
+                            f_vis.cancel()
+                            continue
+                        data = f_vis.result()
+                else:
+                    # Potentially cloudy scene: check tiny SCL band FIRST before downloading RGB visual COG
+                    scl = _read_cog_scl(scl_url, bbox)
+                    clear_mask, scl_stats = decode_scl_cloud_mask(scl)
+                    clear_pct = scl_stats["clear_percent"]
+                    if clear_pct < 40.0:
+                        continue
+                    data = _read_cog_visual(visual_url, bbox)
+
                 rgb = np.moveaxis(data, 0, -1).astype(np.uint8)
                 bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
                 bgr[clear_mask == 0] = (130, 130, 130)  # gray out clouds
@@ -720,14 +905,18 @@ def fetch_satellite_image(lat, lon, date_str, output_path, area_size=0.01, area_
                 quality_info = evaluate_image_quality(bgr)
                 res = {
                     "date": acq_date.isoformat(),
+                    "scene_id": feat.get("id"),
                     "cloud_cover": scl_stats["cloud_cover"],
                     "shadow_cover": scl_stats["shadow_cover"],
                     "area_clear_percent": clear_pct,
                     "clear_mask": clear_mask,
                     "quality": quality_info,
-                    "source": "AWS Element84 STAC (Sentinel-2 L2A)"
+                    "source": "AWS Element84 STAC (Sentinel-2 L2A)",
+                    "cache_hit": "miss"
                 }
-                SCENE_METADATA_CACHE[cache_key] = res
+                _save_scene_to_disk_cache(cache_key, output_path, res)
+                with _SCENE_CACHE_LOCK:
+                    SCENE_METADATA_CACHE[cache_key] = res
                 return res
     except Exception as err:
         print(f"Public STAC attempt note: {err}")
@@ -735,7 +924,7 @@ def fetch_satellite_image(lat, lon, date_str, output_path, area_size=0.01, area_
     # 3. Graceful Local Fallback: use pre-downloaded / cached scenes
     fallback_scene = find_local_cached_scene(lat, lon, date_str, output_path, area_name=area_name)
     if fallback_scene:
-        SCENE_METADATA_CACHE[cache_key] = fallback_scene
+        fallback_scene["cache_hit"] = "local_fallback"
         return fallback_scene
 
     return None
@@ -1369,6 +1558,10 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
             except Exception:
                 pass
 
+    t_pipeline_start = time.perf_counter()
+    stage_timings: Dict[str, float] = {}
+
+    t_s0 = time.perf_counter()
     notify(5, "Initialization & Geocoding", 1, "Resolving target coordinates, study area bounds, and geodesic projection...")
 
     area_name = form_data.get("area_name", "").strip()
@@ -1435,31 +1628,66 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
                 "legality": "unverified"
             }
 
+    stage_timings["geocoding_init_s"] = round(time.perf_counter() - t_s0, 3)
+
     safe_area = secure_filename(area_name.replace(" ", "_")[:35]) or "region"
     before_fname = f"before_{safe_area}_{from_date}.png"
     after_fname = f"after_{safe_area}_{to_date}.png"
     before_path = os.path.join(UPLOAD_FOLDER, before_fname)
     after_path = os.path.join(UPLOAD_FOLDER, after_fname)
 
-    notify(15, "Sentinel-2 Scene Discovery", 2, f"Searching multi-temporal Sentinel-2 L2A catalogue for '{area_name}'...")
+    notify(12, "Sentinel-2 Scene Discovery", 2, f"Searching T₁ ({from_date}) & T₂ ({to_date}) Sentinel-2 L2A scenes in parallel...")
 
-    before_scene = fetch_satellite_image(lat, lon, from_date, before_path, area_size=area_size, area_name=area_name)
+    # Parallel before & after scene acquisition (~2x faster wall-clock time on fresh downloads)
+    t_fetch_start = time.perf_counter()
+    scene_results: Dict[str, Any] = {}
+    scene_durations: Dict[str, float] = {}
+
+    def _fetch_one(role: str, target_date: str, out_p: str):
+        tf0 = time.perf_counter()
+        scene = fetch_satellite_image(lat, lon, target_date, out_p, area_size=area_size, area_name=area_name)
+        return role, scene, round(time.perf_counter() - tf0, 3)
+
+    with ThreadPoolExecutor(max_workers=2) as fetch_exec:
+        futures = [
+            fetch_exec.submit(_fetch_one, "before", from_date, before_path),
+            fetch_exec.submit(_fetch_one, "after", to_date, after_path),
+        ]
+        completed_count = 0
+        for fut in as_completed(futures):
+            role, scene, dur = fut.result()
+            scene_results[role] = scene
+            scene_durations[role] = dur
+            completed_count += 1
+            if scene and completed_count == 1:
+                cache_tag = f" [{scene.get('cache_hit')}]" if scene.get("cache_hit") in ("memory", "disk") else ""
+                notify(
+                    22, "Sentinel-2 Scene Download", 2,
+                    f"Acquired {role.upper()} scene ({scene.get('date')}){cache_tag} in {dur:.2f}s; awaiting second scene..."
+                )
+
+    before_scene = scene_results.get("before")
+    after_scene = scene_results.get("after")
+    stage_timings["scene_fetch_before_s"] = scene_durations.get("before", 0.0)
+    stage_timings["scene_fetch_after_s"] = scene_durations.get("after", 0.0)
+    stage_timings["scene_fetch_wall_s"] = round(time.perf_counter() - t_fetch_start, 3)
+
     if not before_scene:
         raise FileNotFoundError(f"No clear Sentinel-2 scene available near {from_date} for '{area_name}'. Note that Sentinel-2 imagery began mid-2015.")
-
-    after_scene = fetch_satellite_image(lat, lon, to_date, after_path, area_size=area_size, area_name=area_name)
     if not after_scene:
         raise FileNotFoundError(f"No clear Sentinel-2 scene available near {to_date} for '{area_name}'.")
 
     notify(30, "Image Ingestion & SCL Cloud Screening", 3, "Harmonizing spectral bands and constructing cloud/shadow masks...")
 
-    # Harmonize scenes and cloud/valid-pixel masks
-    _, _, valid_mask = harmonize_scenes_and_masks(
+    # Harmonize scenes and cloud/valid-pixel masks (keep arrays in memory to eliminate redundant disk reads)
+    t_s0 = time.perf_counter()
+    b_img_bgr, a_img_bgr, valid_mask = harmonize_scenes_and_masks(
         before_path, after_path,
         before_mask=before_scene.get("clear_mask"),
         after_mask=after_scene.get("clear_mask"),
         target_size=(512, 512)
     )
+    stage_timings["harmonize_cloud_mask_s"] = round(time.perf_counter() - t_s0, 3)
 
     before_url = publish_static_image(before_fname)
     after_url = publish_static_image(after_fname)
@@ -1477,19 +1705,21 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
     sensitivity = form_data.get("sensitivity", "medium")
     custom_thresh = form_data.get("threshold", None)
 
-    before_quality = before_scene.get("quality") or evaluate_image_quality(before_path)
-    after_quality = after_scene.get("quality") or evaluate_image_quality(after_path)
+    before_quality = before_scene.get("quality") or evaluate_image_quality(b_img_bgr)
+    after_quality = after_scene.get("quality") or evaluate_image_quality(a_img_bgr)
 
     notify(45, "Siamese U-Net Neural Change Inference", 4, f"Executing Siamese U-Net deep learning forward pass ({sensitivity} sensitivity)...")
 
+    t_s0 = time.perf_counter()
     inf_res = run_model_inference(
-        before_path, after_path,
+        b_img_bgr, a_img_bgr,
         sensitivity=sensitivity,
         threshold_override=custom_thresh,
         valid_mask=valid_mask,
         min_area=250,
         geo_bounds=geo_bounds
     )
+    stage_timings["siamese_inference_s"] = round(time.perf_counter() - t_s0, 3)
 
     change_val = inf_res["changed_pixels"]
     changed_ratio = inf_res["changed_ratio"]
@@ -1500,10 +1730,11 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
 
     notify(60, "Anomaly Clustering & Spatial Extraction", 5, f"Filtering contours and extracting {len(boxes)} anomaly clusters...")
 
+    t_s0 = time.perf_counter()
     viz_fname = f"change_{secrets.token_hex(6)}_{safe_area}.png"
     viz_path = os.path.join(UPLOAD_FOLDER, viz_fname)
     create_model_change_visualization(
-        before_path, after_path, viz_path,
+        b_img_bgr, a_img_bgr, viz_path,
         binary_mask=inf_res["binary_mask"],
         boxes=boxes,
         changed_pixels=change_val,
@@ -1511,12 +1742,12 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
         model_name=model_name
     )
     viz_url = publish_static_image(viz_fname)
+    stage_timings["visualization_s"] = round(time.perf_counter() - t_s0, 3)
 
-    notify(75, "Biophysical & Climate Reanalysis", 6, "Synthesizing ERA5 climatological reanalysis & spectral dynamics (VARI/NDWI)...")
+    notify(75, "Biophysical & Climate Reanalysis", 6, "Synthesizing ERA5 climatological reanalysis, spectral dynamics & hydrography...")
 
+    t_s0 = time.perf_counter()
     try:
-        b_img_bgr = cv2.imread(before_path)
-        a_img_bgr = cv2.imread(after_path)
         geospatial_intel = generate_area_intelligence(
             lat=lat,
             lon=lon,
@@ -1536,6 +1767,7 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
     except Exception as ge:
         print(f"Warning generating geospatial intelligence: {ge}")
         geospatial_intel = None
+    stage_timings["geospatial_intel_s"] = round(time.perf_counter() - t_s0, 3)
 
     notify(88, "Hydrography & Spatial Zoning", 7, "Verifying watercourse proximity and statutory buffer setbacks...")
 
@@ -1558,6 +1790,7 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
 
     notify(98, "Database Persistence & Artifact Staging", 9, "Persisting immutable analysis record and staging visual artifacts...")
 
+    t_s0 = time.perf_counter()
     with sqlite3.connect(DB_PATH, timeout=10) as conn:
         c = conn.cursor()
         c.execute("""
@@ -1582,8 +1815,22 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
         ))
         analysis_id = c.lastrowid
         conn.commit()
+    stage_timings["db_persistence_s"] = round(time.perf_counter() - t_s0, 3)
+    stage_timings["total_seconds"] = round(time.perf_counter() - t_pipeline_start, 3)
 
-    notify(100, "Analysis Completed & Verified", 10, "Analysis completed and verified successfully.")
+    print(
+        f"[Timing] Analysis #{analysis_id} | total={stage_timings['total_seconds']:.2f}s | "
+        f"search_wall={stage_timings['scene_fetch_wall_s']:.2f}s "
+        f"(T1={stage_timings['scene_fetch_before_s']:.2f}s [{before_scene.get('cache_hit','miss')}], "
+        f"T2={stage_timings['scene_fetch_after_s']:.2f}s [{after_scene.get('cache_hit','miss')}]) | "
+        f"cloud_align={stage_timings['harmonize_cloud_mask_s']:.2f}s | "
+        f"unet={stage_timings['siamese_inference_s']:.2f}s | "
+        f"viz={stage_timings['visualization_s']:.2f}s | "
+        f"geo_intel={stage_timings['geospatial_intel_s']:.2f}s | "
+        f"db={stage_timings['db_persistence_s']:.2f}s"
+    )
+
+    notify(100, "Analysis Completed & Verified", 10, f"Completed in {stage_timings['total_seconds']:.2f}s.")
 
     return {
         "status": "success",
@@ -1596,6 +1843,10 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
         "to_date": to_date,
         "before_date": before_scene.get("date"),
         "after_date": after_scene.get("date"),
+        "before_source": before_scene.get("source"),
+        "after_source": after_scene.get("source"),
+        "before_cache_hit": before_scene.get("cache_hit"),
+        "after_cache_hit": after_scene.get("cache_hit"),
         "before_scene_cloud_cover": before_scene.get("cloud_cover"),
         "after_scene_cloud_cover": after_scene.get("cloud_cover"),
         "before_area_clear_percent": before_scene.get("area_clear_percent"),
@@ -1614,6 +1865,7 @@ def execute_analysis_core(form_data: dict, user_id: Optional[int] = None, progre
         "legality": legality_status,
         "geospatial_intelligence": geospatial_intel,
         "temporal_analysis": temporal_analysis or {"status": "not_requested"},
+        "stage_timings": stage_timings,
         "before_image": before_url,
         "after_image": after_url,
         "change_visualization": viz_url

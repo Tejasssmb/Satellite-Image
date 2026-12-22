@@ -407,8 +407,11 @@ def minimum_geometry_to_geometry_distance_m(
     return min_dist, is_approx, "geodesic_boundary_to_boundary"
 
 
-# Fast in-memory cache for OpenStreetMap Overpass queries
-_OVERPASS_CACHE: Dict[Tuple[float, float, int], Tuple[Optional[List[Dict[str, Any]]], str]] = {}
+# Fast in-memory cache with TTL for OpenStreetMap Overpass queries
+_OVERPASS_SESSION = requests.Session()
+_OVERPASS_CACHE: Dict[Tuple[float, float, int], Tuple[float, Optional[List[Dict[str, Any]]], str]] = {}
+_OVERPASS_POS_TTL_S = 6 * 3600
+_OVERPASS_NEG_TTL_S = 300
 
 
 def query_osm_overpass_waterbodies(
@@ -423,8 +426,13 @@ def query_osm_overpass_waterbodies(
     Returns (features_list, status_string).
     """
     cache_key = (round(lat, 2), round(lon, 2), int(radius_m))
-    if cache_key in _OVERPASS_CACHE:
-        return _OVERPASS_CACHE[cache_key]
+    now = time.time()
+    cached = _OVERPASS_CACHE.get(cache_key)
+    if cached is not None:
+        cached_at, cached_feats, cached_status = cached
+        ttl = _OVERPASS_POS_TTL_S if cached_status == "success" else _OVERPASS_NEG_TTL_S
+        if (now - cached_at) < ttl:
+            return cached_feats, cached_status
     query = f"""
     [out:json][timeout:{timeout}];
     (
@@ -436,7 +444,7 @@ def query_osm_overpass_waterbodies(
     """
     query_timestamp = datetime.now(timezone.utc).isoformat()
     try:
-        resp = requests.post(OVERPASS_API_URL, data={"data": query}, timeout=timeout)
+        resp = _OVERPASS_SESSION.post(OVERPASS_API_URL, data={"data": query}, timeout=(2, timeout))
         if resp.status_code == 200:
             data = resp.json()
             elements = data.get("elements", [])
@@ -505,14 +513,14 @@ def query_osm_overpass_waterbodies(
                     "confidence": "high" if tags.get("name") else "medium"
                 })
             result = (features, "success")
-            _OVERPASS_CACHE[cache_key] = result
+            _OVERPASS_CACHE[cache_key] = (now, features, "success")
             return result
     except Exception:
         pass
 
     fallback_result = (None, "service_unavailable")
-    # Cache negative responses briefly to avoid hammering on offline connection
-    _OVERPASS_CACHE[cache_key] = fallback_result
+    # Cache negative responses briefly with TTL to avoid hammering on offline connection
+    _OVERPASS_CACHE[cache_key] = (now, None, "service_unavailable")
     return fallback_result
 
 
@@ -521,7 +529,10 @@ def evaluate_spatial_zoning(
     lon: float,
     area_size: float = 0.01,
     anomaly_boxes: Optional[List[Dict[str, Any]]] = None,
-    geo_bounds: Optional[Dict[str, float]] = None
+    geo_bounds: Optional[Dict[str, float]] = None,
+    prefetched_water_features: Optional[List[Dict[str, Any]]] = None,
+    prefetched_lookup_status: Optional[str] = None,
+    prefetched_lookup_source: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Assess environmental zoning, proximity to verified natural watercourses,
@@ -539,29 +550,34 @@ def evaluate_spatial_zoning(
     lookup_source = "none"
     lookup_status = "unverified"
 
-    # 1. Attempt OSM Overpass lookup
-    osm_features, osm_status = query_osm_overpass_waterbodies(lat, lon, radius_m=MAX_SEARCH_RADIUS_METERS, timeout=3)
-    if osm_status == "success" and osm_features is not None:
-        water_features = osm_features
-        lookup_source = "openstreetmap_overpass"
-        lookup_status = "verified" if len(water_features) > 0 else "not_found"
+    # 1. Reuse prefetched water features when provided; otherwise query OSM Overpass
+    if prefetched_water_features is not None:
+        water_features = prefetched_water_features
+        lookup_source = prefetched_lookup_source or "prefetched_cache"
+        lookup_status = prefetched_lookup_status or ("verified" if len(water_features) > 0 else "not_found")
     else:
-        # Fallback to verified local hydrography reference catalog
-        local_in_range = []
-        for feat in VERIFIED_LOCAL_HYDROGRAPHY:
-            d = haversine_distance_m(lat, lon, feat["lat"], feat["lon"])
-            if d <= MAX_SEARCH_RADIUS_METERS:
-                f_copy = dict(feat)
-                f_copy["initial_distance"] = d
-                local_in_range.append(f_copy)
-
-        if local_in_range:
-            water_features = local_in_range
-            lookup_source = "verified_local_hydrography"
-            lookup_status = "verified"
+        osm_features, osm_status = query_osm_overpass_waterbodies(lat, lon, radius_m=MAX_SEARCH_RADIUS_METERS, timeout=3)
+        if osm_status == "success" and osm_features is not None:
+            water_features = osm_features
+            lookup_source = "openstreetmap_overpass"
+            lookup_status = "verified" if len(water_features) > 0 else "not_found"
         else:
-            lookup_source = "local_catalog_inspected"
-            lookup_status = "not_found" if osm_status != "service_unavailable" else "service_unavailable"
+            # Fallback to verified local hydrography reference catalog
+            local_in_range = []
+            for feat in VERIFIED_LOCAL_HYDROGRAPHY:
+                d = haversine_distance_m(lat, lon, feat["lat"], feat["lon"])
+                if d <= MAX_SEARCH_RADIUS_METERS:
+                    f_copy = dict(feat)
+                    f_copy["initial_distance"] = d
+                    local_in_range.append(f_copy)
+
+            if local_in_range:
+                water_features = local_in_range
+                lookup_source = "verified_local_hydrography"
+                lookup_status = "verified"
+            else:
+                lookup_source = "local_catalog_inspected"
+                lookup_status = "not_found" if osm_status != "service_unavailable" else "service_unavailable"
 
     # 2. Find nearest feature geometry using geometry-to-geometry distance
     closest_waterbody = None
@@ -744,7 +760,9 @@ def evaluate_spatial_zoning(
         "development_allowed_without_special_permit": development_allowed,
         "governing_statute": statutory_mandate,
         "waterbody_status": lookup_status,
+        "lookup_source": lookup_source,
         "nearest_waterbody": nearest_wb_dict,
+        "_water_features_cache": water_features or [],
         "forest_reserve": {
             "is_inside_reserve_forest": in_forest_reserve,
             "forest_name": forest_name,
@@ -761,17 +779,36 @@ def assess_anomaly_cluster_compliance(
     boxes: List[Dict[str, Any]],
     lat: float,
     lon: float,
-    area_size: float = 0.01
+    area_size: float = 0.01,
+    prefetched_zoning: Optional[Dict[str, Any]] = None
 ) -> List[Dict[str, Any]]:
     """
     Assess each detected anomaly bounding box against spatial zoning and buffer constraints.
-    Calculates specific coordinates and proximity for each cluster.
+    Reuses prefetched study-area water features to avoid N redundant Overpass API calls.
     """
+    if not boxes:
+        return []
+
+    if prefetched_zoning is not None and "_water_features_cache" in prefetched_zoning:
+        shared_features = prefetched_zoning.get("_water_features_cache") or []
+        shared_status = prefetched_zoning.get("waterbody_status")
+        shared_source = prefetched_zoning.get("lookup_source")
+    else:
+        base_z = evaluate_spatial_zoning(lat, lon, area_size=area_size)
+        shared_features = base_z.get("_water_features_cache") or []
+        shared_status = base_z.get("waterbody_status")
+        shared_source = base_z.get("lookup_source")
+
     enriched_boxes = []
     for b in boxes:
         b_lat = b.get("tl_lat", b.get("center_lat", lat))
         b_lon = b.get("tl_lon", b.get("center_lon", lon))
-        zoning = evaluate_spatial_zoning(b_lat, b_lon, area_size=area_size, anomaly_boxes=[b])
+        zoning = evaluate_spatial_zoning(
+            b_lat, b_lon, area_size=area_size, anomaly_boxes=[b],
+            prefetched_water_features=shared_features,
+            prefetched_lookup_status=shared_status,
+            prefetched_lookup_source=shared_source
+        )
 
         box_copy = dict(b)
         wb = zoning.get("nearest_waterbody")

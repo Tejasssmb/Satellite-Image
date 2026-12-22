@@ -355,7 +355,7 @@ def create_model_change_visualization(
     - Neon bounding boxes around anomaly clusters
     - Header banner with quantitative metrics and model attribution
     """
-    img2 = cv2.imread(after_path)
+    img2 = after_path if isinstance(after_path, np.ndarray) else cv2.imread(after_path)
     if img2 is None:
         return False
 

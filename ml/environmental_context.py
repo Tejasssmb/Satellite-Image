@@ -21,7 +21,8 @@ if BASE_DIR not in sys.path:
 
 OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
-# Fast in-memory cache for historical weather queries to avoid repeated external network delays
+# Fast in-memory cache and pooled HTTP session for historical weather queries
+_WEATHER_SESSION = requests.Session()
 _WEATHER_CACHE: Dict[Tuple[float, float, str, str], Dict[str, Any]] = {}
 
 
@@ -124,7 +125,7 @@ def fetch_historical_weather(
     }
 
     try:
-        resp = requests.get(OPEN_METEO_ARCHIVE_URL, params=params, timeout=timeout)
+        resp = _WEATHER_SESSION.get(OPEN_METEO_ARCHIVE_URL, params=params, timeout=(3, timeout))
         if resp.status_code == 200:
             data = resp.json().get("daily", {})
             times = data.get("time", [])
